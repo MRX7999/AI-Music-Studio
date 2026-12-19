@@ -380,15 +380,21 @@ Settings in the app cover everything below; the variables are for the CLI, the P
 </details>
 
 <details>
-<summary><b>MCP server (full control from any LLM)</b></summary>
+<summary><b>App Container & MCP server (one-click components + full control from any LLM)</b></summary>
 
-`studio_mcp.py` (or `python -m studio.mcp_server`) exposes the entire studio over stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) with zero extra dependencies: **34 tools**, **7 resources**, and **4 guided prompts** spanning generation, editing/splicing, 3D stage mixing, rendering, super-resolution, reference mastering, humanize, local/cloud AI detection, release packaging, and guarded Telegram/YouTube publishing.
+- **Isolated App Container** (`studio/container.py`, [`docs/CONTAINER.md`](docs/CONTAINER.md)): on macOS Apple Silicon, `AI Music Studio.app` installs `uv` (SHA-256 verified), static `ffmpeg`, **ACE-Step 1.5** (managed local API server with Metal/MLX), Demucs, Whisper, Z-Image, Matchering, and RVC into one isolated folder (`~/Library/Application Support/AI Music Studio/container`) with zero Homebrew/system pollution and one-click removal. For Linux servers and headless MCP, use `Dockerfile` + `docker-compose.yml`.
+- **In-app MCP onboarding & manager** (`studio/mcp_installer.py`, `ContainerMCPView.swift`): offered automatically on first launch and always reachable via the top-bar **`MCP`** button (`⇧⌘M`) or **Settings → Container & MCP**. Auto-detects **Claude Desktop**, **Claude Code**, **Cursor**, **Windsurf**, and **VS Code**, writes only the `ai-music-studio` entry atomically (with `.ams-bak` backups), and runs a live stdio self-test.
+- **Zero-dependency MCP stdio server** (`studio_mcp.py` / `python -m studio.mcp_server`): **37 tools**, **8 resources**, and **4 guided prompts** spanning container & ACE-Step management, generation, editing/splicing, 3D stage mixing, rendering, super-resolution, reference mastering, humanize, local/cloud AI detection, release packaging, and guarded Telegram/YouTube publishing.
 
 ```bash
+# One-click CLI setup (essential container preset + auto-configure detected MCP clients)
+./scripts/install_container.sh
+
+# Or run the MCP server directly
 python studio_mcp.py --project ~/Music/"AI Music Studio" --lang en
 ```
 
-Ready-to-paste configs for Claude Desktop, Claude Code, Cursor, and VS Code / Kilo, plus the full tool reference and safety guardrails, are in [`docs/MCP.md`](docs/MCP.md).
+See [`docs/CONTAINER.md`](docs/CONTAINER.md) and [`docs/MCP.md`](docs/MCP.md).
 
 </details>
 
@@ -400,7 +406,7 @@ pip install -r requirements-dev.txt
 QT_QPA_PLATFORM=offscreen pytest -q
 ```
 
-148 Python tests cover DSP and loudness, the v1.2/v1.3/v1.4 tools and MCP stdio server (spectrum cutoff, bandwidth restore, splice bit-exactness, LRC alignment, fakeprint/local-default detector behavior, atomic reversible humanize, cover download hardening, YouTube OAuth/upload resilience, credential guards, full 34-tool MCP protocol/cancellation/redaction workflow, release steps, built-in bandwidth extension and reference matcher, Telegram/YouTube request building against mocks, the publish confirmation guard, package formats and tags read back with mutagen), rendering in all ten rooms (LUFS within ±1.5, true peak ≤ −0.5 dBTP), pan from position, mute/solo, sessions, the engine server protocol, the ACE-Step and GPTunneL protocols against local mock servers, and the PyQt workflow from generation to recording. The macOS job builds the app bundle and runs `--selftest`, which drives the real engine through generate → session → scene → channel edit → undo → preview → meters → final render → save → library → release (built-in bandwidth extension, reference master, cover, fakeprint check, distributor package in WAV and FLAC with tags) → publish guard → splice → recorder timing math → Russian localization. CI runs both on every push.
+156 Python tests cover DSP and loudness, the v1.2/v1.3/v1.4/v1.5 tools, isolated App Container, MCP client installer, and 37-tool MCP stdio server (SHA-256 `uv` verification, container binary priority, ACE-Step managed service lifecycle, atomic MCP client config merging with `.ams-bak` backups, live stdio self-test, spectrum cutoff, bandwidth restore, splice bit-exactness, LRC alignment, fakeprint/local-default detector behavior, atomic reversible humanize, cover download hardening, YouTube OAuth/upload resilience, credential guards, full MCP protocol/cancellation/redaction workflow, release steps, built-in bandwidth extension and reference matcher, Telegram/YouTube request building against mocks, the publish confirmation guard, package formats and tags read back with mutagen), rendering in all ten rooms (LUFS within ±1.5, true peak ≤ −0.5 dBTP), pan from position, mute/solo, sessions, the engine server protocol, the ACE-Step and GPTunneL protocols against local mock servers, and the PyQt workflow from generation to recording. The macOS job builds the app bundle and runs `--selftest`, which drives the real engine through generate → session → scene → channel edit → undo → preview → meters → final render → save → library → container status & live MCP stdio self-test → release (built-in bandwidth extension, reference master, cover, fakeprint check, distributor package in WAV and FLAC with tags) → publish guard → splice → recorder timing math → Russian localization. CI runs both on every push.
 
 </details>
 
@@ -416,7 +422,9 @@ AI-Music-Studio/
 │   └── Sources/AIMusicStudio/ # views, store, engine client, player, DSP previews
 ├── studio/
 │   ├── engine_server.py       # JSON-lines engine for the macOS app
-│   ├── mcp_server.py          # zero-dependency stdio MCP server (34 tools, resources, prompts)
+│   ├── container.py           # isolated App Container & managed ACE-Step 1.5 service
+│   ├── mcp_server.py          # zero-dependency stdio MCP server (37 tools, resources, prompts)
+│   ├── mcp_installer.py       # auto-detect & configure MCP clients + live stdio self-test
 │   ├── dsp.py  loudness.py  mics.py  scenes.py  session.py  render.py  stems.py  audio_io.py
 │   ├── library.py  i18n.py    # project folder scan, English/Russian texts
 │   ├── generators/            # acestep (generate + repaint/cover/extract), gptunnel, demo

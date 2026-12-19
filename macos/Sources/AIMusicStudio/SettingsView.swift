@@ -9,6 +9,8 @@ struct SettingsView: View {
         TabView {
             GeneralSettings()
                 .tabItem { Label(T("General", "Основные"), systemImage: "gearshape") }
+            ContainerMCPSettings()
+                .tabItem { Label(T("Container & MCP", "Контейнер и MCP"), systemImage: "shippingbox") }
             GeneratorSettings()
                 .tabItem { Label(T("Generators", "Генераторы"), systemImage: "wand.and.stars") }
             AIModelsSettings()
@@ -20,7 +22,7 @@ struct SettingsView: View {
             AboutSettings()
                 .tabItem { Label(T("About", "О программе"), systemImage: "info.circle") }
         }
-        .frame(width: 760, height: 600)
+        .frame(width: 820, height: 640)
         .preferredColorScheme(.dark)
         .id(store.langCode)
     }
@@ -141,10 +143,32 @@ private struct GeneratorSettings: View {
                     acestepSaved = false
                     Task { await store.saveSecrets(acestepKey: "", gptunnelKey: nil) }
                 }
-                Text("cd ACE-Step-1.5 && uv run acestep-api")
-                    .font(Theme.monoSmall).foregroundColor(Theme.accent2).textSelection(.enabled)
-                Link(T("ACE-Step 1.5 on GitHub", "ACE-Step 1.5 на GitHub"), destination: URL(string: "https://github.com/ace-step/ACE-Step-1.5")!)
-                    .font(.system(size: 11))
+                HStack(spacing: 8) {
+                    if !store.aceStepInstalled {
+                        Button(T("Install & Start in App Container", "Установить и запустить в контейнере")) {
+                            Task { await store.installAndStartAceStep() }
+                        }
+                        .buttonStyle(StudioButtonStyle(prominent: true, compact: true))
+                        .disabled(store.containerBusy)
+                    } else if store.aceStepRunning {
+                        if store.aceStepManaged {
+                            Button(T("Stop ACE-Step Server", "Остановить сервер ACE-Step")) {
+                                Task { await store.acestepControl("stop") }
+                            }
+                            .buttonStyle(StudioButtonStyle(destructive: true, compact: true))
+                            .disabled(store.containerBusy)
+                        }
+                    } else {
+                        Button(T("Start ACE-Step Server", "Запустить сервер ACE-Step")) {
+                            Task { await store.acestepControl("start") }
+                        }
+                        .buttonStyle(StudioButtonStyle(prominent: true, compact: true))
+                        .disabled(store.containerBusy)
+                    }
+                    Link(T("ACE-Step 1.5 on GitHub", "ACE-Step 1.5 на GitHub"), destination: URL(string: "https://github.com/ace-step/ACE-Step-1.5")!)
+                        .font(.system(size: 11))
+                    Spacer()
+                }
             }
             SectionCard(title: T("Suno via GPTunneL", "Suno через GPTunneL"), icon: "cloud", collapsible: false) {
                 Text(T("Paid cloud generation. The key is stored in the macOS Keychain and passed to the engine process only.",
@@ -356,6 +380,6 @@ private struct AboutSettings: View {
 
 enum AppInfo {
     static var version: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.4.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.5.0"
     }
 }

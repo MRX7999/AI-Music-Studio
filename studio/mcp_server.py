@@ -976,6 +976,80 @@ TOOL_DEFS: list[dict[str, Any]] = [
         },
         "annotations": _annot(read_only=False, destructive=False, idempotent=False, open_world=True),
     },
+
+    # ── Group 7: Isolated App Container & Local ACE-Step Service ─────────
+    {
+        "name": "container_status",
+        "description": (
+            "Inspect AI Music Studio's isolated application container: directory path, disk usage, "
+            "bundled `uv` runtime, installed components (`ffmpeg`, `acestep`, `demucs_mlx`, `demucs`, "
+            "`mlx_whisper`, `whisper`, `mflux`, `matchering`, `aigm`, `mlx_rvc`, `audiosr`), available "
+            "presets (`essential`, `acestep`, `full`), and managed ACE-Step 1.5 server health."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "probe": {
+                    "type": "boolean", "default": False,
+                    "description": "Also probe installed tool versions (slightly slower).",
+                },
+            },
+        },
+        "annotations": _annot(read_only=True, idempotent=True),
+    },
+    {
+        "name": "container_install",
+        "description": (
+            "Install or uninstall components inside AI Music Studio's isolated application container "
+            "(without touching system Python or Homebrew). Install by `preset` ('essential', 'acestep', "
+            "'full') or explicit `components` list. To uninstall, set `action='uninstall'` with "
+            "`components` or `wipe_all=true` (SAFETY GATE: `wipe_all=true` requires `confirmed=true` "
+            "after explicit user approval)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["install", "uninstall"], "default": "install"},
+                "preset": {
+                    "type": "string", "enum": ["essential", "acestep", "full"],
+                    "description": "Preset bundle for action='install'.",
+                },
+                "components": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Explicit component IDs (e.g. ['ffmpeg', 'acestep', 'demucs_mlx']).",
+                },
+                "wipe_all": {
+                    "type": "boolean", "default": False,
+                    "description": "Remove the entire container directory (only with action='uninstall' and confirmed=true).",
+                },
+                "confirmed": {
+                    "type": "boolean", "default": False,
+                    "description": "MUST be true for wipe_all=true after explicit user confirmation.",
+                },
+            },
+        },
+        "annotations": _annot(read_only=False, destructive=True, idempotent=False, open_world=True),
+    },
+    {
+        "name": "acestep_service",
+        "description": (
+            "Manage the local ACE-Step 1.5 API server installed inside the app container: check health "
+            "(`action='status'`), start in background and wait until `/health` responds (`action='start'`), "
+            "stop the managed process (`action='stop'`), or read recent server logs (`action='logs'`)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["status", "start", "stop", "logs"], "default": "status"},
+                "host": {"type": "string", "default": "127.0.0.1"},
+                "port": {"type": "integer", "default": 8001},
+                "timeout": {"type": "number", "default": 180, "description": "Startup readiness timeout in seconds."},
+                "lines": {"type": "integer", "default": 80, "description": "Number of tail log lines for action='logs'."},
+            },
+            "required": ["action"],
+        },
+        "annotations": _annot(read_only=False, destructive=False, idempotent=False),
+    },
 ]
 
 # --------------------------------------------------------------------------- Resources & Prompts
@@ -991,6 +1065,12 @@ STATIC_RESOURCES = [
         "uri": "studio://doctor",
         "name": "Environment Diagnostics",
         "description": "Installed ML backends, ffmpeg status, available detectors, and generation engines.",
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "studio://container",
+        "name": "Application Container",
+        "description": "Isolated app container path, installed components, disk usage, and local ACE-Step 1.5 service status.",
         "mimeType": "application/json",
     },
     {
@@ -1646,12 +1726,47 @@ class MCPServer:
             return self.engine.m_publish_remove({"root": root, "job_id": a["job_id"]})
         raise ValueError(f"Unknown publish_queue action: {action}")
 
+    def _tool_container_status(self, a: dict, **_):
+        return self.engine.m_container_status({"probe": bool(a.get("probe", False))})
+
+    def _tool_container_install(self, a: dict, progress=None, cancel=None):
+        action = str(a.get("action") or "install").lower()
+        if action == "uninstall":
+            return self.engine.m_container_uninstall({
+                "components": a.get("components"),
+                "wipe_all": bool(a.get("wipe_all", False)),
+                "confirmed": a.get("confirmed") is True,
+            })
+        if action == "install":
+            return self.engine.m_container_install(
+                {"preset": a.get("preset"), "components": a.get("components")},
+                progress=progress,
+                cancel=cancel,
+            )
+        raise ValueError(f"Unknown container_install action: {action}")
+
+    def _tool_acestep_service(self, a: dict, progress=None, cancel=None):
+        return self.engine.m_container_acestep(
+            {
+                "action": a.get("action") or "status",
+                "host": a.get("host") or "127.0.0.1",
+                "port": int(a.get("port") or 8001),
+                "url": a.get("url"),
+                "timeout": float(a.get("timeout", 180)),
+                "lines": int(a.get("lines", 80)),
+            },
+            progress=progress,
+            cancel=cancel,
+        )
+
     # ── Resources ─────────────────────────────────────────────
     def read_resource(self, uri: str) -> dict:
         if uri == "studio://catalog":
             data = self._tool_studio_info({})
         elif uri == "studio://doctor":
             data = self._tool_studio_doctor({})
+        elif uri == "studio://container":
+            data = self._tool_container_status({})
         elif uri == "studio://library":
             data = self._tool_library_scan({})
         elif uri == "studio://releases":
@@ -1923,6 +2038,11 @@ class MCPServer:
         with self._req_lock:
             for ev in self._active.values():
                 ev.set()
+        try:
+            from . import container as _container
+            _container.ACESTEP.stop()
+        except Exception:
+            pass
         self._pool.shutdown(wait=True)
         self.engine.pool.shutdown(wait=False)
 

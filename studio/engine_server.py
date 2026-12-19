@@ -31,9 +31,10 @@ from pathlib import Path
 import numpy as np
 
 from . import __version__
+from . import container as container_mod
 from . import cover as cover_mod
 from . import detect as detect_mod
-from . import editing, refmaster, spectrum, superres, tools, voice
+from . import editing, mcp_installer, refmaster, spectrum, superres, tools, voice
 from . import lyrics as lyrics_mod
 from . import stems as stems_mod
 from .publish import pipeline as pub
@@ -798,22 +799,132 @@ class Server:
     def m_publish_remove(self, p, **_):
         return {"ok": self._queue(self._root(p)).remove(p["job_id"])}
 
+    # ── isolated app container & managed ACE-Step service ────
+    def m_container_status(self, p, **_):
+        ace_url = p.get("acestep_url") or self.config.get("acestep_url") or None
+        return container_mod.status(acestep_url=ace_url, probe=bool(p.get("probe")))
+
+    def m_container_install(self, p, progress=None, cancel=None):
+        preset = p.get("preset")
+        comps = p.get("components")
+        if isinstance(comps, str):
+            comps = [comps]
+        if not preset and not comps:
+            raise ValueError("Provide preset ('essential', 'acestep', 'full') or components list")
+        res = container_mod.install(
+            components=list(comps) if comps else None,
+            preset=str(preset) if preset else None,
+            progress=progress,
+            cancel=cancel,
+        )
+        res["tools"] = tools.doctor()
+        return res
+
+    def m_container_uninstall(self, p, **_):
+        wipe_all = bool(p.get("wipe_all"))
+        if wipe_all:
+            if p.get("confirmed") is not True:
+                raise PermissionError("Removing the entire app container requires confirmed=True")
+            res = container_mod.uninstall(wipe_all=True, confirmed=True)
+        else:
+            comps = p.get("components")
+            if isinstance(comps, str):
+                comps = [comps]
+            res = container_mod.uninstall(components=list(comps or []))
+        res["tools"] = tools.doctor()
+        return res
+
+    def m_container_acestep(self, p, progress=None, cancel=None):
+        action = str(p.get("action") or "status").lower()
+        host = str(p.get("host") or "127.0.0.1")
+        port = int(p.get("port") or 8001)
+        url = p.get("url")
+        if action == "status":
+            return container_mod.ACESTEP.status(url=url, host=host, port=port)
+        if action == "start":
+            return container_mod.ACESTEP.start(
+                host=host,
+                port=port,
+                timeout=float(p.get("timeout", 180.0)),
+                progress=progress,
+                cancel=cancel,
+            )
+        if action == "stop":
+            return container_mod.ACESTEP.stop()
+        if action == "logs":
+            return {
+                "log_path": str(container_mod.ACESTEP.log_path()),
+                "lines": container_mod.ACESTEP.tail_logs(int(p.get("lines", 80))),
+            }
+        raise ValueError(f"Unknown acestep action: {action} (expected status, start, stop, logs)")
+
+    # ── MCP server setup & client installer ──────────────────
+    def m_mcp_status(self, p, **_):
+        root = self._root(p)
+        return mcp_installer.status(
+            project_root=root,
+            lang=str(p.get("lang") or self.lang),
+            load_keychain=bool(p.get("load_keychain", False)),
+            acestep_url=self.config.get("acestep_url") or None,
+        )
+
+    def m_mcp_install(self, p, **_):
+        root = self._root(p)
+        clients = p.get("clients")
+        if isinstance(clients, str):
+            clients = [clients]
+        return mcp_installer.install_clients(
+            client_ids=clients,
+            project_root=root,
+            lang=str(p.get("lang") or self.lang),
+            load_keychain=bool(p.get("load_keychain", False)),
+            acestep_url=self.config.get("acestep_url") or None,
+        )
+
+    def m_mcp_uninstall(self, p, **_):
+        root = self._root(p)
+        clients = p.get("clients")
+        if isinstance(clients, str):
+            clients = [clients]
+        if not clients:
+            raise ValueError("clients list is required")
+        return mcp_installer.uninstall_clients(
+            client_ids=list(clients),
+            project_root=root,
+            lang=str(p.get("lang") or self.lang),
+            load_keychain=bool(p.get("load_keychain", False)),
+            acestep_url=self.config.get("acestep_url") or None,
+        )
+
+    def m_mcp_test(self, p, **_):
+        root = self._root(p)
+        return mcp_installer.self_test(
+            project_root=root,
+            lang=str(p.get("lang") or self.lang),
+        )
+
     # ── main loop ────────────────────────────────────────────
     def serve(self, inp) -> None:
         self.send({"event": "ready", "version": __version__, "pid": os.getpid()})
-        for raw in inp:
+        try:
+            for raw in inp:
+                try:
+                    line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+                except UnicodeDecodeError:
+                    self.send({"id": None, "error": {"message": "input is not UTF-8", "type": "ProtocolError"}})
+                    continue
+                self.handle_line(line)
+                if not self.running:
+                    break
+        finally:
+            with self.lock:
+                for ev in self.jobs.values():
+                    ev.set()
             try:
-                line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-            except UnicodeDecodeError:
-                self.send({"id": None, "error": {"message": "input is not UTF-8", "type": "ProtocolError"}})
-                continue
-            self.handle_line(line)
-            if not self.running:
-                break
-        with self.lock:
-            for ev in self.jobs.values():
-                ev.set()
-        self.pool.shutdown(wait=True, cancel_futures=True)
+                container_mod.ACESTEP.stop()
+            except Exception:
+                pass
+            self.pool.shutdown(wait=True, cancel_futures=True)
 
 
 def main() -> int:

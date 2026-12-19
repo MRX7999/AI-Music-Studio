@@ -114,7 +114,7 @@ def test_mcp_protocol_lifecycle_catalog_and_discover(mcp_client):
 
     # Tools list: deterministic, annotated, complete
     tools = c.request("tools/list")["result"]["tools"]
-    assert len(tools) == len(TOOL_DEFS) == 34
+    assert len(tools) == len(TOOL_DEFS) == 37
     for t in tools:
         assert t["inputSchema"]["type"] == "object"
         assert "annotations" in t

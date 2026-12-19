@@ -29,6 +29,7 @@ struct RootView: View {
         }
         .sheet(item: $store.regenTarget) { t in RegenerateSheet(target: t).environmentObject(store) }
         .sheet(isPresented: $store.showRecorder) { RecordView(rec: store.recorder).environmentObject(store) }
+        .sheet(isPresented: $store.showSetupSheet) { ContainerMCPSheet().environmentObject(store) }
         .background(WindowConfigurator())
         .preferredColorScheme(.dark)
         .task { await store.bootstrap() }
@@ -145,6 +146,7 @@ private struct TopBar: View {
             .disabled(store.session == nil)
             .opacity(store.session == nil ? 0.35 : 1)
             RenderButton()
+            ContainerMCPButton()
             EngineMenu()
             IconButton(icon: "sidebar.right", help: T("Inspector (⌥⌘I)", "Инспектор (⌥⌘I)"), active: store.showInspector) {
                 withAnimation(.easeOut(duration: 0.15)) { store.showInspector.toggle() }
@@ -327,6 +329,36 @@ private struct RenderButton: View {
     }
 }
 
+private struct ContainerMCPButton: View {
+    @EnvironmentObject var store: StudioStore
+    @State private var hover = false
+
+    var body: some View {
+        let ready = store.mcpConfiguredCount > 0 && store.containerReady
+        let dotColor: Color = store.containerBusy || store.mcpBusy
+            ? Theme.accent
+            : (ready ? Theme.green : (store.mcpConfiguredCount > 0 || store.containerReady ? Theme.yellow : Theme.accent))
+        Button {
+            store.openSetup(tab: store.mcpConfiguredCount == 0 ? 1 : 0)
+        } label: {
+            HStack(spacing: 5) {
+                Circle().fill(dotColor).frame(width: 6, height: 6)
+                Text("MCP")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Theme.text)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 6).fill(hover ? Theme.bg3 : Theme.bg2))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.stroke, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(T("App Container & MCP Server Setup (⇧⌘M)", "Контейнер компонентов и настройка MCP (⇧⌘M)"))
+    }
+}
+
 private struct EngineMenu: View {
     @EnvironmentObject var store: StudioStore
     @Environment(\.openSettings) private var openSettings
@@ -335,6 +367,9 @@ private struct EngineMenu: View {
         Menu {
             Text(store.engineState.label)
             Text("Python \(store.pythonVersion) · " + T("engine", "движок") + " \(store.engineVersion)")
+            Divider()
+            Button(T("App Container…", "Контейнер приложения…")) { store.openSetup(tab: 0) }
+            Button(T("MCP Server Setup…", "Настройка MCP-сервера…")) { store.openSetup(tab: 1) }
             Divider()
             Button(T("Restart Engine", "Перезапустить движок")) { Task { await store.restartEngine() } }
             Button(T("Settings…", "Настройки…")) { openSettings() }

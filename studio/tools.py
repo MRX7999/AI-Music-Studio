@@ -63,8 +63,10 @@ def _version_key(path: str) -> tuple:
 def search_dirs() -> list[Path]:
     """Directories searched for tool executables, in order, without duplicates.
 
-    The interpreter that runs the engine comes right after ~/.local/bin: when a user installs a tool
-    with pip into the same Python (pyenv, venv, conda), the app finds it there."""
+    The isolated app container (`<container>/bin` and `<container>/venvs/*/bin`) comes first,
+    followed by ~/.local/bin and the interpreter running the engine."""
+    from . import container as _container
+
     out: list[Path] = []
     seen: set[str] = set()
 
@@ -75,6 +77,11 @@ def search_dirs() -> list[Path]:
             seen.add(key)
             out.append(p)
 
+    add(_container.bin_dir())
+    venvs = _container.venvs_dir()
+    if venvs.is_dir():
+        for d in sorted(venvs.glob("*/bin"), key=lambda p: _version_key(str(p)), reverse=True):
+            add(d)
     add(SEARCH_DIRS[0])
     add(Path(sys.executable).parent)
     for d in SEARCH_DIRS[1:]:
@@ -222,6 +229,8 @@ def is_apple_silicon() -> bool:
 
 
 def find_executable(tid: str, cfg: ToolConfig | None = None) -> str | None:
+    from . import container as _container
+
     cfg = cfg or CONFIG
     tool = TOOLS[tid]
     custom = ((cfg.overrides.get(tid) or {}).get("path") or "").strip()
@@ -230,10 +239,19 @@ def find_executable(tid: str, cfg: ToolConfig | None = None) -> str | None:
         return str(p) if p.is_file() and os.access(p, os.X_OK) else None
     if tid == "matchering":
         # a dedicated venv keeps GPL code out of the MIT engine process
-        p = Path(os.path.expanduser("~/.ams-tools/matchering/bin/python"))
-        return str(p) if p.is_file() else None
+        for p in (
+            _container.venvs_dir() / "matchering" / "bin" / "python",
+            Path(os.path.expanduser("~/.ams-tools/matchering/bin/python")),
+        ):
+            if p.is_file():
+                return str(p)
+        return None
+    cbin = _container.bin_dir()
     dirs = search_dirs()
     for name in tool.executables:
+        cp = cbin / name
+        if _runnable(cp):
+            return str(cp)
         found = shutil.which(name)
         if found and _runnable(Path(found)) and "/.pyenv/shims/" not in found:
             return found
@@ -315,11 +333,15 @@ def run(argv: list[str], progress=None, cancel=None, timeout: float = 3600, cwd:
     """Runs a tool, streams percentages to `progress`, honours `cancel`. Returns combined output.
 
     The environment is reduced to what tools need: API keys of the studio are never inherited."""
+    from . import container as _container
+
     env = {k: v for k, v in os.environ.items()
            if not any(s in k.upper() for s in ("KEY", "TOKEN", "SECRET", "PASSWORD"))}
-    # the tool's own bin dir first: console scripts of a venv may call siblings (ffmpeg wrappers etc.)
+    # the tool's own bin dir and container bin dir first: console scripts may call siblings (ffmpeg etc.)
     own = [str(Path(argv[0]).parent)] if os.path.isabs(argv[0]) else []
-    env["PATH"] = os.pathsep.join(own + [os.path.expanduser(d) for d in SEARCH_DIRS] + [env.get("PATH", "")])
+    cbin = str(_container.bin_dir())
+    env["PATH"] = os.pathsep.join(own + [cbin] + [os.path.expanduser(d) for d in SEARCH_DIRS] + [env.get("PATH", "")])
+    env.setdefault("HF_HOME", str(_container.hf_home()))
     env.update(env_extra or {})
     env.setdefault("PYTHONUNBUFFERED", "1")
     env.setdefault("TQDM_MININTERVAL", "1")

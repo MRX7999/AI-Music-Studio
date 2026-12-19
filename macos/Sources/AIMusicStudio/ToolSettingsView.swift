@@ -97,14 +97,27 @@ struct AIModelsSettings: View {
                              color: doctor.flag("ffmpeg") ? Theme.green : Theme.yellow)
                 }
                 HStack(spacing: 8) {
+                    Button(T("Install Essential into Container", "Установить базовый набор в контейнер")) {
+                        Task { await store.installContainer(preset: "essential") }
+                    }
+                    .buttonStyle(StudioButtonStyle(prominent: true, compact: true))
+                    .disabled(store.containerBusy)
                     Button(T("Check Again", "Проверить снова")) { Task { await refresh(probe: true) } }
                         .buttonStyle(StudioButtonStyle(compact: true))
                         .disabled(loading)
-                    if loading { ProgressView().controlSize(.small) }
+                    if loading || store.containerBusy { ProgressView().controlSize(.small) }
                     Spacer()
                     Link(T("Install guide (requirements-mlx.md)", "Инструкция по установке (requirements-mlx.md)"),
                          destination: URL(string: "https://github.com/MRX7999/AI-Music-Studio/blob/main/requirements-mlx.md")!)
                         .font(.system(size: 11))
+                }
+                if store.containerBusy {
+                    HStack(spacing: 8) {
+                        ProgressView(value: min(max(store.containerProgress, 0), 1)).tint(Theme.accent)
+                        Text(store.containerMessage).font(.system(size: 10)).foregroundColor(Theme.text2).lineLimit(1)
+                        Button(T("Cancel", "Отмена")) { store.cancelContainerInstall() }
+                            .buttonStyle(StudioButtonStyle(destructive: true, compact: true))
+                    }
                 }
             }
             ForEach(FeatureNames.order, id: \.self) { f in featureCard(f) }
@@ -116,6 +129,7 @@ struct AIModelsSettings: View {
         loading = true
         defer { loading = false }
         if let d = try? await store.engine.call("tools.doctor", ["probe": .b(probe)]) { store.releases.doctor = d }
+        await store.refreshContainer(probe: probe)
     }
 
     private func apply() {
@@ -192,6 +206,22 @@ struct AIModelsSettings: View {
                     }
                 }
                 Spacer()
+                let containerInfo = store.containerStatus["components"]?[id]
+                if let ci = containerInfo, !ci.isNull {
+                    if ci.flag("in_container") {
+                        Button(T("Remove", "Удалить")) {
+                            Task { await store.uninstallContainer(components: [id]) }
+                        }
+                        .buttonStyle(StudioButtonStyle(destructive: true, compact: true))
+                        .disabled(store.containerBusy)
+                    } else if ci.flag("supported", true) && !t.flag("installed") {
+                        Button(T("Install", "Установить")) {
+                            Task { await store.installContainer(components: [id]) }
+                        }
+                        .buttonStyle(StudioButtonStyle(prominent: true, compact: true))
+                        .disabled(store.containerBusy)
+                    }
+                }
                 Toggle("", isOn: Binding(get: { ov.wrappedValue.enabled }, set: { ov.wrappedValue.enabled = $0; apply() }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                     .help(T("Allow this tool", "Разрешить этот инструмент"))

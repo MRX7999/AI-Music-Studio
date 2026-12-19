@@ -11,5 +11,5 @@
   generators — движки генерации песен (ACE-Step, Suno через gptunnel, демо)
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 APP_NAME = "AI Music Studio"

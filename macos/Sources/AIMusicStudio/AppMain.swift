@@ -108,6 +108,11 @@ struct StudioCommands: Commands {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(store.sourceMixPath == nil)
             Divider()
+            Button(T("App Container & MCP…", "Контейнер и MCP…")) {
+                store.openSetup(tab: 1)
+            }
+            .keyboardShortcut("m", modifiers: [.command, .shift])
+            .disabled(!store.engineState.isReady)
             Button(store.showSidebar ? T("Hide Library", "Скрыть библиотеку") : T("Show Library", "Показать библиотеку")) {
                 withAnimation(.easeOut(duration: 0.15)) { store.showSidebar.toggle() }
             }

@@ -1,5 +1,28 @@
 # Changelog · Изменения
 
+## 1.5.0 — 2026-12-19
+
+Self-contained App Container with one-click component & ACE-Step 1.5 installer, built-in MCP onboarding & client manager in the macOS UI, plus Docker/Compose for Linux/server deployments.
+
+### Added
+- **Isolated App Container (`studio/container.py`)**: installs `uv` (official Astral GitHub release with SHA-256 checksum verification, zero `curl | sh`), static `ffmpeg` (via `imageio-ffmpeg`, no Homebrew required), isolated `uv tool` AI models (`demucs_mlx`/`demucs`, `mlx_whisper`/`whisper`, `mflux`, `aigm`, `mlx_rvc`, `audiosr`), isolated `matchering` GPLv3 venv, and a managed **ACE-Step 1.5** checkout + background API server (`AceStepService` with Apple Silicon MLX env vars and clean shutdown on app exit) inside `~/Library/Application Support/AI Music Studio/container` (macOS) or `~/.local/share/ai-music-studio/container` (Linux). Presets: `essential`, `acestep`, `full`.
+- **In-app MCP & Container onboarding and management (`ContainerMCPView.swift`, `studio/mcp_installer.py`)**:
+  - Automatically offers setup on first launch (dismissible with *"Don't show automatically on launch"*, skipped during `--selftest`/`--smoke`/`--screenshots`), and stays one click away via the top-bar **`MCP`** button (`⇧⌘M`), `EngineMenu`, and **Settings → Container & MCP**.
+  - Auto-detects **Claude Desktop**, **Claude Code**, **Cursor**, **Windsurf**, and **VS Code**, installs/updates/removes only the `ai-music-studio` entry atomically with `.ams-bak` backups, writes a standalone CLI shim `<container>/bin/ai-music-studio-mcp`, controls `AMS_LOAD_KEYCHAIN`, and runs a live stdio self-test (`initialize` + `tools/list`).
+  - **Generate** tab now offers active **Install & Start ACE-Step 1.5** / **Start ACE-Step Server** buttons with inline progress and cancellation right inside the engine hint banner; **Settings → AI Models** adds per-tool **Install / Remove** buttons.
+- **3 new MCP tools + 1 resource** (now **37 tools**, **6 static resources**, **2 templates**, **4 prompts**): `container_status`, `container_install` (with `confirmed=True` gate for `wipe_all`), `acestep_service`, and `studio://container`.
+- **Docker / Compose & CLI bootstrapper**: `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `scripts/install_container.sh`, and [`docs/CONTAINER.md`](docs/CONTAINER.md).
+- `macos/build_app.sh` now bundles `studio_mcp.py` inside `Contents/Resources/engine/` and `SelfTest.swift` checks `container.status`, `mcp.status`, and live `mcp.test` during CI.
+
+### Добавлено
+- **Изолированный контейнер приложения (`studio/container.py`)**: установка в 1 клик внутри `~/Library/Application Support/AI Music Studio/container` без засорения системы и без Homebrew — скачивает `uv` с проверкой SHA-256, статический `ffmpeg`, AI-инструменты (`demucs_mlx`/`demucs`, `mlx_whisper`/`whisper`, `mflux`, `matchering`, `aigm`, `mlx_rvc`, `audiosr`) и управляемый локальный сервер **ACE-Step 1.5** (с MLX на Apple Silicon и корректной остановкой при закрытии приложения). Пресеты: `essential`, `acestep`, `full`.
+- **Мастер первого запуска и управление MCP прямо в macOS-интерфейсе (`ContainerMCPView.swift`, `studio/mcp_installer.py`)**:
+  - При первом запуске предлагает установить компоненты контейнера и подключить MCP; всегда доступно по кнопке **`MCP`** в верхней панели (`⇧⌘M`) и во вкладке **Настройки → Контейнер и MCP**.
+  - Автоматически находит **Claude Desktop**, **Claude Code**, **Cursor**, **Windsurf** и **VS Code**, безопасно прописывает/обновляет/удаляет только запись `ai-music-studio` с бэкапом `.ams-bak`, управляет доступом к Keychain (`AMS_LOAD_KEYCHAIN`) и запускает живую проверку MCP-сервера по stdio.
+  - На вкладке **Генерация** вместо ручной команды терминала появились активные кнопки **«Установить и запустить ACE-Step 1.5»** / **«Запустить сервер ACE-Step»** с прогресс-баром; в **Настройки → AI-модели** добавлены кнопки установки/удаления у каждого инструмента.
+- **3 новых MCP-инструмента и ресурс** (итого **37 инструментов**, **6 статических ресурсов**, **2 шаблона**, **4 промпта**): `container_status`, `container_install`, `acestep_service` и `studio://container`.
+- **Docker / Docker Compose и CLI-установщик**: `Dockerfile`, `docker-compose.yml`, `scripts/install_container.sh` и руководство [`docs/CONTAINER.md`](docs/CONTAINER.md).
+
 ## 1.4.0 — 2026-12-19
 
 Full MCP server for autonomous AI control of the entire studio workflow, plus six reliability, security, and DSP fixes.

@@ -1,0 +1,14 @@
+.git
+.github
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+dist/
+macos/.build/
+macos/.mc/
+tests/
+docs/screenshots/
+music/
+.env
+.DS_Store

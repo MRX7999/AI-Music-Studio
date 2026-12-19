@@ -1,0 +1,62 @@
+# AI Music Studio — Docker Compose stack (Linux / VPS / headless MCP & optional ACE-Step API)
+#
+# Quick start:
+#   docker compose build
+#   docker compose run --rm bootstrap          # install essential tools into persistent /container volume
+#   docker compose run --rm -i mcp             # stdio MCP server (connect from Claude Code / Cursor / etc.)
+#   docker compose --profile acestep up -d     # run managed ACE-Step 1.5 API on http://127.0.0.1:8001
+
+services:
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ai-music-studio:1.5.0
+    stdin_open: true
+    tty: false
+    environment:
+      AMS_PROJECT_ROOT: /music
+      AMS_CONTAINER_DIR: /container
+      AMS_LANG: ${AMS_LANG:-en}
+      ACESTEP_API_URL: ${ACESTEP_API_URL:-http://acestep:8001}
+      ACESTEP_API_KEY: ${ACESTEP_API_KEY:-}
+      GPTUNNEL_API_KEY: ${GPTUNNEL_API_KEY:-}
+    volumes:
+      - ${AMS_MUSIC_DIR:-./music}:/music
+      - ams_container:/container
+
+  bootstrap:
+    image: ai-music-studio:1.5.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["tools"]
+    entrypoint: ["python3", "-m", "studio.container", "install"]
+    command: ["--preset", "${AMS_PRESET:-essential}"]
+    environment:
+      AMS_CONTAINER_DIR: /container
+    volumes:
+      - ams_container:/container
+
+  acestep:
+    image: ai-music-studio:1.5.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["acestep"]
+    entrypoint: ["bash", "-lc"]
+    command: >
+      python3 -m studio.container install --preset acestep &&
+      exec /container/bin/uv run --project /container/services/ace-step-1.5
+      acestep-api --host 0.0.0.0 --port 8001
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      AMS_CONTAINER_DIR: /container
+      HF_HOME: /container/cache/huggingface
+      ACESTEP_INIT_LLM: ${ACESTEP_INIT_LLM:-auto}
+    volumes:
+      - ams_container:/container
+
+volumes:
+  ams_container:

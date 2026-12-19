@@ -139,29 +139,66 @@ private struct EngineHint: View {
         let id = store.form.engine
         let ok = store.engineStatus[id]?["ok"]?.bool ?? true
         if !ok && (id == "acestep" || id == "gptunnel") {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "info.circle.fill").foregroundColor(Theme.yellow)
-                VStack(alignment: .leading, spacing: 4) {
-                    if id == "acestep" {
-                        Text(T("Start the ACE-Step 1.5 API server on this Mac (it runs locally, Apple Silicon is supported):",
-                               "Запустите API-сервер ACE-Step 1.5 на этом Mac (работает локально, Apple Silicon поддерживается):"))
-                        Text("cd ACE-Step-1.5 && uv run acestep-api   # http://127.0.0.1:8001")
-                            .font(Theme.mono)
-                            .textSelection(.enabled)
-                            .foregroundColor(Theme.accent2)
-                    } else {
-                        Text(T("Suno through GPTunneL needs an API key (paid). Add it in Settings → Generators; it is stored in the macOS Keychain.",
-                               "Suno через GPTunneL требует API-ключ (платно). Добавьте его в Настройки → Генераторы; ключ хранится в связке ключей macOS."))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: id == "acestep" ? "shippingbox.fill" : "info.circle.fill")
+                        .foregroundColor(Theme.yellow)
+                    VStack(alignment: .leading, spacing: 5) {
+                        if id == "acestep" {
+                            Text(store.aceStepInstalled
+                                 ? T("ACE-Step 1.5 is installed in the App Container, but its local API server is stopped.",
+                                     "ACE-Step 1.5 установлен в контейнере приложения, но локальный API-сервер остановлен.")
+                                 : T("Install and start ACE-Step 1.5 inside the isolated App Container (Apple Silicon MLX supported — no manual terminal needed):",
+                                     "Установите и запустите ACE-Step 1.5 внутри изолированного контейнера приложения (Apple Silicon MLX поддерживается — терминал не нужен):"))
+                            HStack(spacing: 8) {
+                                Button {
+                                    Task { await store.installAndStartAceStep() }
+                                } label: {
+                                    Label(store.aceStepInstalled
+                                          ? T("Start ACE-Step Server", "Запустить сервер ACE-Step")
+                                          : T("Install & Start ACE-Step 1.5", "Установить и запустить ACE-Step 1.5"),
+                                          systemImage: store.aceStepInstalled ? "play.fill" : "arrow.down.circle.fill")
+                                }
+                                .buttonStyle(StudioButtonStyle(prominent: true, compact: true))
+                                .disabled(store.containerBusy)
+
+                                Button(T("Container & MCP…", "Контейнер и MCP…")) {
+                                    store.openSetup(tab: 0)
+                                }
+                                .buttonStyle(StudioButtonStyle(compact: true))
+                            }
+                            .padding(.top, 2)
+                        } else {
+                            Text(T("Suno through GPTunneL needs an API key (paid). Add it in Settings → Generators; it is stored in the macOS Keychain.",
+                                   "Suno через GPTunneL требует API-ключ (платно). Добавьте его в Настройки → Генераторы; ключ хранится в связке ключей macOS."))
+                        }
+                    }
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.text2)
+                    Spacer()
+                    VStack(spacing: 6) {
+                        Button(T("Check again", "Проверить снова")) {
+                            Task {
+                                await store.refreshContainer()
+                                await store.refreshGenerator()
+                            }
+                        }
+                        .buttonStyle(StudioButtonStyle(compact: true))
+                        Button(T("Settings…", "Настройки…")) { openSettings() }
+                            .buttonStyle(StudioButtonStyle(compact: true))
                     }
                 }
-                .font(.system(size: 11))
-                .foregroundColor(Theme.text2)
-                Spacer()
-                VStack(spacing: 6) {
-                    Button(T("Check again", "Проверить снова")) { Task { await store.refreshGenerator() } }
-                        .buttonStyle(StudioButtonStyle(compact: true))
-                    Button(T("Settings…", "Настройки…")) { openSettings() }
-                        .buttonStyle(StudioButtonStyle(compact: true))
+                if store.containerBusy && id == "acestep" {
+                    HStack(spacing: 8) {
+                        ProgressView(value: min(max(store.containerProgress, 0), 1))
+                            .tint(Theme.accent)
+                        Text(store.containerMessage)
+                            .font(.system(size: 10))
+                            .foregroundColor(Theme.text2)
+                            .lineLimit(1)
+                        Button(T("Cancel", "Отмена")) { store.cancelContainerInstall() }
+                            .buttonStyle(StudioButtonStyle(destructive: true, compact: true))
+                    }
                 }
             }
             .padding(10)

@@ -2,7 +2,7 @@
 # Builds "AI Music Studio.app" for the host architecture and a zip for the release page.
 #
 #   macos/build_app.sh                    -> dist/AI Music Studio.app + dist/AI-Music-Studio-<ver>-macOS-<arch>.zip
-#   macos/build_app.sh --version 1.4.0 --out /tmp/dist
+#   macos/build_app.sh --version 1.5.0 --out /tmp/dist
 #
 # Needs macOS 14+ and Xcode 15+ or just the Command Line Tools (Swift 5.9+). No network access needed.
 # The Python engine (studio/ without the PyQt UI) and requirements-engine.txt are copied into
@@ -11,7 +11,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-VERSION="1.4.0"
+VERSION="1.5.0"
 OUT="$ROOT/dist"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -70,6 +70,8 @@ mkdir -p "$APP/Contents/Resources/engine/studio"
   cp "$ROOT/studio/$f" "$APP/Contents/Resources/engine/studio/$f"
 done
 cp "$ROOT/requirements-engine.txt" "$APP/Contents/Resources/engine/requirements-engine.txt"
+cp "$ROOT/studio_mcp.py" "$APP/Contents/Resources/engine/studio_mcp.py"
+chmod +x "$APP/Contents/Resources/engine/studio_mcp.py"
 
 # CFBundleVersion: BUILD_NUMBER from the environment, else the commit count, else 1
 BUILD_NUMBER="${BUILD_NUMBER:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)}"

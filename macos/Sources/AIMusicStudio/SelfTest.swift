@@ -156,6 +156,18 @@ enum SelfTest {
         check("tools.doctor", doc?["features"]?["superres"] != nil && doc?["detectors"]?["fakeprint"]?.bool == true,
               doc?["features"]?.object?.keys.sorted().joined(separator: ",") ?? "nil")
 
+        let cstat = try? await eng.call("container.status", [:])
+        check("container.status", cstat?["components"]?["acestep"] != nil && cstat?["presets"]?["essential"] != nil,
+              cstat?.str("root") ?? "nil")
+
+        let mstat = try? await eng.call("mcp.status", ["root": .s(root.path), "lang": "en"])
+        check("mcp.status", (mstat?["tool_count"]?.int ?? 0) >= 37 && !(mstat?.list("clients").isEmpty ?? true),
+              "tools=\(mstat?["tool_count"]?.int ?? 0)")
+
+        let mtest = try? await eng.call("mcp.test", ["root": .s(root.path), "lang": "en"])
+        check("mcp.test (live stdio)", mtest?.flag("ok") == true && (mtest?["tools"]?.int ?? 0) >= 37,
+              "tools=\(mtest?["tools"]?.int ?? 0) \(mtest?["latency_ms"]?.int ?? 0)ms")
+
         let lp = try? await eng.call("lyrics.parse", ["lrc": "[00:01.00]hello\n[00:03.50]world"])
         check("lyrics.parse (LRC)", lp?.list("lines").count == 2 && abs((lp?["lines"]?[1]?.num("start") ?? 0) - 3.5) < 1e-6)
 

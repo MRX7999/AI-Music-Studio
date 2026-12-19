@@ -100,6 +100,27 @@ final class StudioStore: ObservableObject {
     @Published var regenTarget: RegenTarget?
     @Published var showRecorder = false
 
+    // MARK: app container & MCP server
+    @Published var containerStatus: JSONValue = .null
+    @Published var containerBusy = false
+    @Published var containerProgress: Double = 0
+    @Published var containerMessage = ""
+    @Published var containerLog: [String] = []
+    @Published var mcpStatus: JSONValue = .null
+    @Published var mcpBusy = false
+    @Published var mcpTestResult: JSONValue = .null
+    @Published var mcpLoadKeychain: Bool {
+        didSet {
+            UserDefaults.standard.set(mcpLoadKeychain, forKey: "mcpLoadKeychain")
+            Task { await refreshMCP() }
+        }
+    }
+    @Published var dontShowSetupOnLaunch: Bool {
+        didSet { UserDefaults.standard.set(dontShowSetupOnLaunch, forKey: "didDismissSetupV15") }
+    }
+    @Published var showSetupSheet = false
+    @Published var setupTab = 0
+
     // MARK: preferences
     @Published var languageSetting: String {
         didSet {
@@ -211,6 +232,8 @@ final class StudioStore: ObservableObject {
         autosave = d.object(forKey: "autosave") as? Bool ?? true
         stemMethod = d.string(forKey: "stemMethod") ?? "auto"
         acestepURL = d.string(forKey: "acestepURL") ?? (ProcessInfo.processInfo.environment["ACESTEP_API_URL"] ?? "")
+        mcpLoadKeychain = d.bool(forKey: "mcpLoadKeychain")
+        dontShowSetupOnLaunch = d.bool(forKey: "didDismissSetupV15")
         L10n.isRussian = L10n.resolve(languageSetting)
         langCode = L10n.code
         form.language = L10n.isRussian ? "ru" : "en"
@@ -223,6 +246,18 @@ final class StudioStore: ObservableObject {
     func bootstrap() async {
         guard engineState == .idle else { return }
         await startEngine()
+        guard engineState.isReady else { return }
+        await refreshContainer()
+        await refreshMCP()
+        let automated = (LaunchOptions.smokeSeconds != nil) || Screenshots.active
+        if !automated && !dontShowSetupOnLaunch {
+            let mcpCount = mcpStatus["configured_count"]?.int ?? 0
+            let aceInstalled = containerStatus["components"]?["acestep"]?["installed"]?.bool == true
+            if mcpCount == 0 || !aceInstalled {
+                setupTab = (mcpCount == 0 && aceInstalled) ? 1 : 0
+                showSetupSheet = true
+            }
+        }
     }
 
     func startEngine() async {
@@ -368,6 +403,7 @@ final class StudioStore: ObservableObject {
         }
         await refreshDescribe()
         await refreshGenerator()
+        await refreshMCP()
     }
 
     // MARK: - Python environment setup
@@ -1122,6 +1158,242 @@ final class StudioStore: ObservableObject {
 
     func cancelRender() {
         Task { _ = try? await engine.call("cancel", ["group": "final"]) }
+    }
+
+    // MARK: - App Container & MCP Server
+
+    var containerReady: Bool {
+        containerStatus["components"]?["acestep"]?["installed"]?.bool == true
+            || containerStatus["components"]?["ffmpeg"]?["installed"]?.bool == true
+    }
+
+    var aceStepInstalled: Bool {
+        containerStatus["components"]?["acestep"]?["installed"]?.bool == true
+    }
+
+    var aceStepRunning: Bool {
+        containerStatus["acestep_service"]?["running"]?.bool == true
+    }
+
+    var aceStepManaged: Bool {
+        containerStatus["acestep_service"]?["managed"]?.bool == true
+    }
+
+    var mcpConfiguredCount: Int {
+        mcpStatus["configured_count"]?.int ?? 0
+    }
+
+    func openSetup(tab: Int = 0) {
+        setupTab = tab
+        showSetupSheet = true
+        Task {
+            await refreshContainer()
+            await refreshMCP()
+        }
+    }
+
+    func refreshContainer(probe: Bool = false) async {
+        guard engineState.isReady else { return }
+        if let st = try? await engine.call("container.status", ["probe": .b(probe)]) {
+            containerStatus = st
+        }
+    }
+
+    func installContainer(preset: String? = nil, components: [String]? = nil) async {
+        guard engineState.isReady, !containerBusy else { return }
+        containerBusy = true
+        containerProgress = 0
+        containerMessage = T("Preparing app container…", "Подготовка контейнера приложения…")
+        containerLog = []
+        defer { containerBusy = false }
+        var p: [String: JSONValue] = ["_group": "container"]
+        if let preset { p["preset"] = .s(preset) }
+        if let components { p["components"] = .array(components.map { .s($0) }) }
+        do {
+            let res = try await engine.call("container.install", p) { [weak self] f, m in
+                self?.containerProgress = f
+                if !m.isEmpty {
+                    self?.containerMessage = m
+                    self?.containerLog.append(m)
+                    if (self?.containerLog.count ?? 0) > 250 {
+                        self?.containerLog.removeFirst((self?.containerLog.count ?? 0) - 250)
+                    }
+                }
+            }
+            if let st = res["status"], !st.isNull { containerStatus = st } else { await refreshContainer() }
+            if let doc = res["tools"], !doc.isNull { releases.doctor = doc } else { await releases.refreshDoctor() }
+            if let i = try? await engine.call("info", ["lang": .s(L10n.code)]) { info = i }
+            containerProgress = 1
+            let installed = res.list("installed").compactMap { $0.string }
+            show(T("Installed: ", "Установлено: ") + (installed.isEmpty ? "OK" : installed.joined(separator: ", ")))
+        } catch let e as EngineError where e.isCancelled {
+            containerMessage = T("Installation cancelled", "Установка отменена")
+            show(T("Installation cancelled", "Установка отменена"))
+            await refreshContainer()
+        } catch {
+            containerMessage = error.localizedDescription
+            containerLog.append("ERROR: \(error.localizedDescription)")
+            fail(error)
+            await refreshContainer()
+        }
+    }
+
+    func uninstallContainer(components: [String]? = nil, wipeAll: Bool = false) async {
+        guard engineState.isReady, !containerBusy else { return }
+        containerBusy = true
+        containerProgress = 0
+        containerMessage = wipeAll ? T("Removing app container…", "Удаление контейнера приложения…")
+                                   : T("Removing component…", "Удаление компонента…")
+        defer { containerBusy = false }
+        var p: [String: JSONValue] = ["wipe_all": .b(wipeAll), "confirmed": .b(wipeAll)]
+        if let components { p["components"] = .array(components.map { .s($0) }) }
+        do {
+            let res = try await engine.call("container.uninstall", p)
+            if let st = res["status"], !st.isNull { containerStatus = st } else { await refreshContainer() }
+            if let doc = res["tools"], !doc.isNull { releases.doctor = doc } else { await releases.refreshDoctor() }
+            if let i = try? await engine.call("info", ["lang": .s(L10n.code)]) { info = i }
+            engineStatus.removeValue(forKey: "acestep")
+            await refreshEngineStatuses()
+            show(wipeAll ? T("App container removed", "Контейнер приложения удалён")
+                         : T("Component removed", "Компонент удалён"))
+        } catch {
+            fail(error)
+            await refreshContainer()
+        }
+    }
+
+    func cancelContainerInstall() {
+        Task { _ = try? await engine.call("cancel", ["group": "container"]) }
+    }
+
+    func acestepControl(_ action: String) async {
+        guard engineState.isReady, !containerBusy else { return }
+        containerBusy = true
+        containerProgress = 0
+        containerMessage = action == "start"
+            ? T("Starting ACE-Step 1.5 server…", "Запуск сервера ACE-Step 1.5…")
+            : T("Updating ACE-Step 1.5…", "Обновление ACE-Step 1.5…")
+        defer { containerBusy = false }
+        do {
+            let res = try await engine.call("container.acestep", ["action": .s(action), "_group": "container"]) { [weak self] f, m in
+                self?.containerProgress = f
+                if !m.isEmpty {
+                    self?.containerMessage = m
+                    self?.containerLog.append(m)
+                }
+            }
+            await refreshContainer()
+            engineStatus.removeValue(forKey: "acestep")
+            await refreshEngineStatuses()
+            await refreshGenerator()
+            if action == "start" {
+                let running = res["running"]?.bool == true
+                show(running ? T("ACE-Step 1.5 server is running", "Сервер ACE-Step 1.5 запущен")
+                             : T("ACE-Step 1.5 started", "ACE-Step 1.5 запущен"))
+            } else if action == "stop" {
+                show(T("ACE-Step 1.5 server stopped", "Сервер ACE-Step 1.5 остановлен"))
+            }
+        } catch let e as EngineError where e.isCancelled {
+            show(T("Cancelled", "Отменено"))
+        } catch {
+            containerMessage = error.localizedDescription
+            containerLog.append("ERROR: \(error.localizedDescription)")
+            fail(error)
+            await refreshContainer()
+        }
+    }
+
+    func installAndStartAceStep() async {
+        if !aceStepInstalled {
+            await installContainer(preset: "acestep")
+        }
+        if aceStepInstalled && !aceStepRunning {
+            await acestepControl("start")
+        }
+    }
+
+    func refreshMCP() async {
+        guard engineState.isReady else { return }
+        let p: [String: JSONValue] = [
+            "root": .s(projectRoot.path),
+            "lang": .s(L10n.code),
+            "load_keychain": .b(mcpLoadKeychain),
+        ]
+        if let st = try? await engine.call("mcp.status", p) {
+            mcpStatus = st
+        }
+    }
+
+    func installMCP(clients: [String]? = nil) async {
+        guard engineState.isReady, !mcpBusy else { return }
+        mcpBusy = true
+        defer { mcpBusy = false }
+        var p: [String: JSONValue] = [
+            "root": .s(projectRoot.path),
+            "lang": .s(L10n.code),
+            "load_keychain": .b(mcpLoadKeychain),
+        ]
+        if let clients { p["clients"] = .array(clients.map { .s($0) }) }
+        do {
+            let res = try await engine.call("mcp.install", p)
+            if let st = res["status"], !st.isNull { mcpStatus = st } else { await refreshMCP() }
+            let installed = res.list("installed").compactMap { $0.string }
+            let errs = res["errors"]?.object ?? [:]
+            if !errs.isEmpty {
+                let msg = errs.map { "\($0.key): \($0.value.string ?? "")" }.joined(separator: "; ")
+                show(msg, error: true)
+            } else if installed.isEmpty {
+                show(T("CLI launcher created; copy JSON for your AI client",
+                       "CLI-запускатель создан; скопируйте JSON для вашего AI-клиента"))
+            } else {
+                show(T("MCP installed into: ", "MCP установлен в: ") + installed.joined(separator: ", ")
+                     + T(" (restart the AI app)", " (перезапустите AI-приложение)"))
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    func uninstallMCP(client: String) async {
+        guard engineState.isReady, !mcpBusy else { return }
+        mcpBusy = true
+        defer { mcpBusy = false }
+        let p: [String: JSONValue] = [
+            "root": .s(projectRoot.path),
+            "lang": .s(L10n.code),
+            "load_keychain": .b(mcpLoadKeychain),
+            "clients": .array([.s(client)]),
+        ]
+        do {
+            let res = try await engine.call("mcp.uninstall", p)
+            if let st = res["status"], !st.isNull { mcpStatus = st } else { await refreshMCP() }
+            show(T("MCP removed from \(client)", "MCP удалён из \(client)"))
+        } catch {
+            fail(error)
+        }
+    }
+
+    func testMCP() async {
+        guard engineState.isReady, !mcpBusy else { return }
+        mcpBusy = true
+        defer { mcpBusy = false }
+        do {
+            let res = try await engine.call("mcp.test", [
+                "root": .s(projectRoot.path),
+                "lang": .s(L10n.code),
+            ])
+            mcpTestResult = res
+            if res.flag("ok") {
+                let tools = res["tools"]?.int ?? 0
+                let ms = res["latency_ms"]?.int ?? 0
+                show(T("MCP server OK: \(tools) tools ready (\(ms) ms)",
+                       "MCP-сервер работает: доступно \(tools) инструментов (\(ms) мс)"))
+            } else {
+                show(T("MCP self-test failed", "Проверка MCP-сервера не пройдена"), error: true)
+            }
+        } catch {
+            fail(error)
+        }
     }
 
     // MARK: - View helpers

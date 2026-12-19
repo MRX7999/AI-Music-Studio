@@ -17,8 +17,24 @@ _CACHE_MAX = 24
 _CACHE_LOCK = threading.Lock()      # движок-сервер рендерит превью и финал в разных потоках
 
 
+def ffmpeg_bin() -> str | None:
+    """Resolve ffmpeg binary: container bin first, then PATH and standard Homebrew locations."""
+    from . import container as _container
+
+    cbin = _container.bin_dir() / "ffmpeg"
+    if cbin.is_file():
+        return str(cbin)
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if Path(cand).is_file():
+            return cand
+    return None
+
+
 def have_ffmpeg() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return ffmpeg_bin() is not None
 
 
 def read_audio(path: str | Path) -> tuple[np.ndarray, int]:
@@ -28,11 +44,12 @@ def read_audio(path: str | Path) -> tuple[np.ndarray, int]:
         data, sr = sf.read(str(path), dtype="float64", always_2d=True)
         return data.T.copy(), int(sr)
     except Exception:
-        if not have_ffmpeg():
-            raise RuntimeError(f"Не удалось прочитать {path.name}: нужен ffmpeg (brew install ffmpeg)")
+        ff = ffmpeg_bin()
+        if not ff:
+            raise RuntimeError(f"Не удалось прочитать {path.name}: нужен ffmpeg (установите в Контейнере приложения или brew install ffmpeg)")
         with tempfile.TemporaryDirectory(prefix="ams_read_") as td:
             tmp = Path(td) / "decoded.wav"
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vn",
+            subprocess.run([ff, "-y", "-loglevel", "error", "-i", str(path), "-vn",
                             "-c:a", "pcm_f32le", str(tmp)], check=True)
             data, sr = sf.read(str(tmp), dtype="float64", always_2d=True)
             return data.T.copy(), int(sr)
@@ -90,12 +107,13 @@ def write_audio(path: str | Path, audio: np.ndarray, sr: int, bit_depth: int = 2
     if fmt == "flac" and not metadata and not cover:
         sf.write(str(path), a, sr, subtype=SUBTYPES.get(min(bit_depth, 24), "PCM_24"), format="FLAC")
         return path
-    if not have_ffmpeg():
-        raise RuntimeError("Для FLAC с тегами, ALAC и MP3 нужен ffmpeg (brew install ffmpeg)")
+    ff = ffmpeg_bin()
+    if not ff:
+        raise RuntimeError("Для FLAC с тегами, ALAC и MP3 нужен ffmpeg (установите в Контейнере приложения или brew install ffmpeg)")
     with tempfile.TemporaryDirectory(prefix="ams_write_") as td:
         tmp = Path(td) / "mix.wav"
         sf.write(str(tmp), a, sr, subtype="FLOAT" if bit_depth == 32 else SUBTYPES.get(bit_depth, "PCM_24"))
-        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(tmp)]
+        cmd = [ff, "-y", "-loglevel", "error", "-i", str(tmp)]
         has_cover = cover and Path(cover).exists() and fmt in ("flac", "alac", "m4a", "mp3")
         if has_cover:
             cmd += ["-i", str(cover), "-map", "0:a", "-map", "1:v", "-c:v", "copy" if fmt != "mp3" else "mjpeg",

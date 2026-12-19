@@ -10,6 +10,25 @@ Zero extra dependencies — runs on Python's standard library + the studio's exi
 
 ## Быстрый старт (RU) / Quick Start (EN)
 
+### 0. Установка в 1 клик из приложения или CLI / One-Click Setup (App UI or CLI)
+
+- **В macOS-приложении (`AI Music Studio.app`)**: при первом запуске открывается окно **Контейнер компонентов и MCP** (также всегда доступно по кнопке **`MCP`** в верхней панели, `⇧⌘M`, или в **Настройки → Контейнер и MCP**). Приложение само находит установленные на Mac клиенты (**Claude Desktop**, **Claude Code**, **Cursor**, **Windsurf**, **VS Code**), безопасно дописывает только запись `ai-music-studio` с автоматическим бэкапом `.ams-bak`, создаёт CLI-запускатель `<container>/bin/ai-music-studio-mcp` и проверяет сервер живым тестом `initialize` + `tools/list`.
+- **Через CLI / From terminal**:
+
+```bash
+# Проверить найденные AI-клиенты и сгенерировать JSON / Inspect clients
+python3 -m studio.mcp_installer --project ~/Music/AI\ Music\ Studio --lang ru status
+
+# Установить во все найденные клиенты в 1 клик / Install into all detected clients
+python3 -m studio.mcp_installer --project ~/Music/AI\ Music\ Studio --lang ru install
+
+# Или точечно / Or specific clients: claude_desktop, claude_code, cursor, windsurf, vscode
+python3 -m studio.mcp_installer install claude_desktop cursor
+
+# Живой самотест по stdio / Live stdio self-test
+python3 -m studio.mcp_installer test
+```
+
 ### 1. Запуск вручную / CLI flags
 
 ```bash
@@ -193,6 +212,14 @@ claude mcp add ai-music-studio \
 | `publish_submit` | Publish a release to `telegram`, `youtube`, or build `package` (requires `confirmed=true`; YouTube `public` also requires `confirm_public=true`) |
 | `publish_queue` | Manage background publish queue: `list`, `add` (requires `confirmed=true`), `cancel`, `retry`, `clear` |
 
+### Isolated App Container & Local ACE-Step Service (3)
+
+| Tool | Purpose |
+|---|---|
+| `container_status` | Inspect isolated app container directory, disk usage, bundled `uv`, installed components, presets, and local ACE-Step 1.5 service health |
+| `container_install` | Install/uninstall components inside the isolated app container (`preset='essential'\|'acestep'\|'full'` or `components=[...]`; `wipe_all=true` requires `confirmed=true`) |
+| `acestep_service` | Manage the local ACE-Step 1.5 API server (`status`, `start`, `stop`, `logs`) |
+
 ---
 
 ## Resources & Resource Templates
@@ -201,6 +228,7 @@ claude mcp add ai-music-studio \
 |---|---|
 | `studio://catalog` | Static catalog of scenes, microphones, preamps, loudness presets, humanize presets, and engines |
 | `studio://doctor` | Current environment & tool availability report |
+| `studio://container` | Isolated app container status, installed components, disk usage, and ACE-Step 1.5 service state |
 | `studio://library` | Live scan of the project folder |
 | `studio://releases` | All release folders and step statuses |
 | `studio://queue` | Current publish queue state |
