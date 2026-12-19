@@ -603,7 +603,8 @@ class Server:
 
     # ── AI detection, lyrics, cover, reference master, voice ─
     def m_detect_check(self, p, progress=None, cancel=None):
-        return detect_mod.check(Path(p["path"]).expanduser(), detectors=p.get("detectors") or None,
+        raw_det = p.get("detectors") if "detectors" in p else None
+        return detect_mod.check(Path(p["path"]).expanduser(), detectors=raw_det,
                                 keys=self.secrets, threshold=float(p.get("threshold", 0.5)),
                                 progress=progress, cancel=cancel)
 

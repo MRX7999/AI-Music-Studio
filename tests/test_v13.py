@@ -66,10 +66,17 @@ def test_step_runs_before_detect_and_package_uses_it(made_release):
 
 def test_seed_reproducible_and_preset_bad_falls_back(made_release):
     root, rel = made_release
+    orig = rel.master
     a = pipeline.run_step(root, rel, "humanize", {"preset": "ultra-low", "seed": 11}, {})
-    b = pipeline.run_step(root, rel, "humanize", {"preset": "ultra-low", "seed": 11}, {})
-    c = pipeline.run_step(root, rel, "humanize", {"preset": "no-such-preset", "seed": 11}, {})
-    assert Path(a.meta["humanize"]["output"]).read_bytes() == Path(b.meta["humanize"]["output"]).read_bytes()
+    bytes_a = Path(a.meta["humanize"]["output"]).read_bytes()
+    b = pipeline.run_step(root, a, "humanize", {"preset": "ultra-low", "seed": 11}, {})
+    bytes_b = Path(b.meta["humanize"]["output"]).read_bytes()
+    c = pipeline.run_step(root, b, "humanize", {"preset": "no-such-preset", "seed": 11}, {})
+    bytes_c = Path(c.meta["humanize"]["output"]).read_bytes()
+    assert bytes_a == bytes_b == bytes_c
+    assert a.meta["humanize"]["input"] == orig
+    assert b.meta["humanize"]["input"] == orig
+    assert c.meta["humanize"]["input"] == orig
     assert c.meta["humanize"]["preset"] == "ultra-low"
 
 
@@ -78,8 +85,13 @@ def test_restore_returns_previous_master(made_release):
     before = rel.master
     rel = pipeline.run_step(root, rel, "humanize", {"preset": "ultra-low", "seed": 1}, {})
     assert rel.master != before
+    assert pipeline.summary(rel)["ready"]["humanize"] is True
+    # Second humanize run with a different preset must NOT lose the original pre-humanize master
+    rel = pipeline.run_step(root, rel, "humanize", {"preset": "low", "seed": 2}, {})
+    assert rel.meta["humanize"]["input"] == before
     rel = pipeline.run_step(root, rel, "humanize", {"restore": True}, {})
     assert rel.master == before and rel.meta["humanize"]["restored"] is True
+    assert pipeline.summary(rel)["ready"]["humanize"] is False
 
 
 def test_skip_noise_and_librosa_hint(made_release):

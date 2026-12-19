@@ -111,23 +111,53 @@ def download(url: str, dest: str):
                     f.write(chunk)
 
 
+MAX_COVER_BYTES = 10 * 1024 * 1024       # 10 MiB hard cap for remote cover downloads
+MAX_COVER_PIXELS = 25_000_000            # 5000x5000 decompression-bomb cap
+ALLOWED_COVER_FORMATS = ("JPEG", "PNG", "WEBP")
+
+
+def _looks_like_image(data: bytes) -> bool:
+    return (
+        data.startswith(b"\xff\xd8\xff")
+        or data.startswith(b"\x89PNG\r\n\x1a\n")
+        or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+    )
+
+
 def get_cover(url: str) -> bytes | None:
-    if not url:
+    if not url or not url.startswith(("http://", "https://")):
         return None
     try:
         headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://app.gptunnel.ai/"}
-        r = requests.get(url, headers=headers, timeout=30)
-        r.raise_for_status()
-        data = r.content
-        # Apple Music надёжнее показывает JPEG, чем WebP — конвертируем при возможности
+        chunks = []
+        total = 0
+        with requests.get(url, headers=headers, stream=True, timeout=30) as r:
+            r.raise_for_status()
+            for chunk in r.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_COVER_BYTES:
+                    raise ValueError(f"cover exceeds {MAX_COVER_BYTES} bytes")
+                chunks.append(chunk)
+        data = b"".join(chunks)
+        if not data:
+            return None
+        # Apple Music надёжнее показывает JPEG, чем WebP — валидируем и конвертируем только JPEG/PNG/WEBP
         if HAVE_PIL:
             try:
-                img = Image.open(io.BytesIO(data)).convert("RGB")
+                with Image.open(io.BytesIO(data), formats=ALLOWED_COVER_FORMATS) as img:
+                    if img.width * img.height > MAX_COVER_PIXELS:
+                        raise ValueError(f"cover dimensions too large: {img.width}x{img.height}")
+                    rgb = img.convert("RGB")
                 buf = io.BytesIO()
-                img.save(buf, format="JPEG", quality=90)
+                rgb.save(buf, format="JPEG", quality=90)
                 return buf.getvalue()
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"   ! обложка отклонена при декодировании: {e}")
+                return None
+        if not _looks_like_image(data):
+            return None
         return data
     except Exception as e:
         print(f"   ! обложка не скачана: {e}")

@@ -35,9 +35,28 @@ try:
     import librosa
 except ImportError:                     # шаг Humanize в студии: понятная ошибка вместо падения движка
     librosa = None
-from scipy.signal import sosfiltfilt, butter
-import warnings
-warnings.filterwarnings('ignore')
+from scipy.signal import sosfiltfilt, butter, resample_poly
+
+try:
+    from .loudness import limiter as _loudness_limiter
+except ImportError:
+    try:
+        from studio.loudness import limiter as _loudness_limiter
+    except ImportError:
+        _loudness_limiter = None
+
+
+def _true_peak_limit(audio: np.ndarray, sr: int, ceiling_db: float = -0.3) -> np.ndarray:
+    """4x oversampled true-peak ceiling limiter (delegates to studio.loudness.limiter)."""
+    if _loudness_limiter is not None:
+        return _loudness_limiter(audio, sr, ceiling_db=ceiling_db)
+    # Standalone fallback when studio package isn't on sys.path
+    ceil = 10.0 ** (ceiling_db / 20.0)
+    up = resample_poly(audio, 4, 1, axis=-1)
+    tp = float(np.max(np.abs(up)))
+    if tp > ceil:
+        audio = audio * (ceil / (tp + 1e-12))
+    return np.clip(audio, -ceil, ceil)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -896,25 +915,21 @@ def humanize(src: Path, dst: Path, preset: str = 'medium',
                               rt60=0.08,
                               seed=seed)
 
-    # ── Финальная нормализация ───────────────────────────────
-    peak_out = np.max(np.abs(audio))
+    # ── Финальная нормализация + True Peak Limiter ───────────
+    peak_out = float(np.max(np.abs(audio)))
     if peak_out > 0:
-        # Сохранить примерно тот же уровень что был
+        # Сохранить примерно тот же уровень что был до обработки
         audio = audio * (peak_in / peak_out) * 0.99
-    audio = np.clip(audio, -1.0, 1.0)
 
-    # True Peak Limiter — защита от межсэмпловых пиков
-    # Используем 4x oversampling через scipy для точного ограничения
-    LIMIT = 0.97   # −0.27 dBFS headroom
-    if peak_out > LIMIT:
-        audio = audio * (LIMIT / (peak_out + 1e-9))
-    # Hard clip на случай остатков
-    audio = np.clip(audio, -LIMIT, LIMIT)
+    # True Peak Limiter — 4x oversampling look-ahead, потолок −0.3 dBTP (~0.966)
+    # Защищает от межсэмпловых пиков без двойного ослабления по устаревшему peak_out и без жёсткого клиппинга
+    audio = _true_peak_limit(audio, sr, ceiling_db=-0.3)
 
-    # TPDF dither
+    # TPDF dither (детерминированный по seed)
     lsb = 2 ** (1 - 24)
-    audio += (np.random.uniform(-lsb, lsb, audio.shape) +
-              np.random.uniform(-lsb, lsb, audio.shape))
+    dither_rng = np.random.default_rng(seed + 13)
+    audio = audio + (dither_rng.uniform(-lsb, lsb, audio.shape) +
+                     dither_rng.uniform(-lsb, lsb, audio.shape))
     audio = np.clip(audio, -1.0, 1.0)
 
     # Сохранить

@@ -442,6 +442,7 @@ final class ReleaseStore: ObservableObject {
             if s == .lyrics && (current?.str("lyrics_text").isEmpty ?? true) && lrcText.isEmpty { continue }
             if s == .refmaster && refOpts.reference.isEmpty { continue }
             if s == .humanize && !humOpts.enabled { continue }
+            if s == .detect && detectOpts.list.isEmpty { continue }
             await run(s)
             if message == T("Cancelled", "Отменено") { return }
         }

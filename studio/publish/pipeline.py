@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from pathlib import Path
 
 from .. import cover as cover_mod
@@ -34,8 +35,11 @@ def run_step(root: Path, rel: Release, step: str, opts: dict, keys: dict, progre
             rel.meta["refmaster"] = {"skipped": "no reference track chosen"}
         else:
             src = rel.master or rel.source
-            if Path(src).name == "master_ref.wav":          # re-run: start again from the pre-match master
-                src = rel.meta.get("refmaster", {}).get("input") or rel.source
+            if Path(src).name in ("master_ref.wav", "master_humanized.wav"):
+                # re-run: start again from the pre-match master, never double-processing derived masters
+                src = rel.meta.get("refmaster", {}).get("input") or rel.meta.get("humanize", {}).get("input") or rel.source
+                if Path(src).name in ("master_ref.wav", "master_humanized.wav"):
+                    src = rel.source
             rep = refmaster.master(src, Path(ref).expanduser(), folder / "master_ref.wav",
                                    bits=int(opts.get("bits", 24)), use_limiter=bool(opts.get("use_limiter", True)),
                                    backend=opts.get("backend") or None, strength=float(opts.get("strength", 1.0)),
@@ -85,15 +89,38 @@ def run_step(root: Path, rel: Release, step: str, opts: dict, keys: dict, progre
         seed = opts.get("seed")
         seed = int(seed) if str(seed).lstrip("-").isdigit() else 42
         src = rel.master or rel.source
+        prev_hum = rel.meta.get("humanize") or {}
+        if Path(src).name == "master_humanized.wav":
+            # re-run: always start from the pre-humanize master (never double-process or lose undo history)
+            prev_in = prev_hum.get("input")
+            if prev_in and Path(prev_in).name != "master_humanized.wav" and Path(prev_in).exists():
+                src = prev_in
+            else:
+                for cand in (folder / "master_ref.wav", folder / "master.wav", Path(rel.source)):
+                    if cand.exists():
+                        src = str(cand)
+                        break
         if opts.get("restore"):          # undo: package and detect go back to the pre-humanize master
-            prev = rel.meta.get("humanize", {}).get("input")
-            rel.master = prev or src
-            rel.meta["humanize"] = {"restored": True, "input": str(src)}
+            prev_in = prev_hum.get("input")
+            if prev_in and Path(prev_in).name != "master_humanized.wav" and Path(prev_in).exists():
+                target = prev_in
+            elif Path(src).name != "master_humanized.wav":
+                target = src
+            else:
+                target = rel.source
+            rel.master = str(target)
+            rel.meta["humanize"] = {"restored": True, "input": str(target)}
         else:
             out = folder / "master_humanized.wav"
-            humanize_mod.humanize(Path(src), out, preset=preset, seed=seed,
-                                  skip_noise=bool(opts.get("skip_noise")), skip_stretch=True,
-                                  verbose=False)
+            tmp = folder / f".master_humanized.{uuid.uuid4().hex[:8]}.tmp.wav"
+            try:
+                humanize_mod.humanize(Path(src), tmp, preset=preset, seed=seed,
+                                      skip_noise=bool(opts.get("skip_noise")), skip_stretch=True,
+                                      verbose=False)
+                tmp.replace(out)
+            finally:
+                if tmp.exists():
+                    tmp.unlink(missing_ok=True)
             rel.meta["humanize"] = {"preset": preset, "seed": seed, "input": str(src),
                                     "output": str(out), "skipped_noise": bool(opts.get("skip_noise"))}
             rel.master = str(out)
@@ -102,7 +129,9 @@ def run_step(root: Path, rel: Release, step: str, opts: dict, keys: dict, progre
             if tag not in tools_used:
                 tools_used.append(tag)
     elif step == "detect":
-        rep = detect.check(rel.master, detectors=opts.get("detectors") or None, keys=keys,
+        # Preserve an explicit empty list [] (means "run no detectors"); None defaults to local detectors only.
+        raw_det = opts.get("detectors") if "detectors" in opts else None
+        rep = detect.check(rel.master, detectors=raw_det, keys=keys,
                            threshold=float(opts.get("threshold", 0.5)), progress=progress, cancel=cancel)
         detect.save_report(rep, folder)
         rel.ai_report = rep
@@ -207,9 +236,17 @@ def run_job(root: Path, queue: PublishQueue, job: dict, keys: dict, progress=Non
 
 def summary(rel: Release) -> dict:
     d = rel.to_dict()
+    ref_info = rel.meta.get("refmaster") or {}
+    hum_info = rel.meta.get("humanize") or {}
+    ref_out = ref_info.get("output")
+    ref_done = bool(ref_out) and not ref_info.get("skipped") and Path(ref_out).exists()
+    hum_done = (Path(rel.master or "").name == "master_humanized.wav"
+                and bool(hum_info.get("output")) and not hum_info.get("restored"))
     d["ready"] = {
-        "superres": bool(rel.superres), "refmaster": Path(rel.master or "").name == "master_ref.wav",
+        "superres": bool(rel.superres),
+        "refmaster": ref_done or Path(rel.master or "").name == "master_ref.wav",
         "cover": bool(rel.cover), "lyrics": bool(rel.lrc),
+        "humanize": hum_done,
         "detect": bool(rel.ai_report), "package": bool(rel.meta.get("package")),
     }
     d["age_s"] = round(time.time() - rel.created, 1)

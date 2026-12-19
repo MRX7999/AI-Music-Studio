@@ -110,7 +110,7 @@ ACE-Step 1.5 на вашем Mac, Suno через GPTunneL или офлайн-�
 
 ## Быстрый старт
 
-1. Скачайте `AI-Music-Studio-1.3.0-macOS-arm64.zip` со [страницы последнего релиза](https://github.com/MRX7999/AI-Music-Studio/releases/latest), распакуйте и перенесите **AI Music Studio.app** в «Программы».
+1. Скачайте `AI-Music-Studio-1.4.0-macOS-arm64.zip` со [страницы последнего релиза](https://github.com/MRX7999/AI-Music-Studio/releases/latest), распакуйте и перенесите **AI Music Studio.app** в «Программы».
 2. Приложение подписано ad hoc и не нотаризовано, поэтому при первом запуске нужен один из вариантов:
    - правый клик по приложению → **Открыть** → **Открыть**, или
    - `xattr -dr com.apple.quarantine "/Applications/AI Music Studio.app"`
@@ -380,6 +380,19 @@ python studio_cli.py list scenes | mics | instruments
 </details>
 
 <details>
+<summary><b>MCP-сервер (полное управление из любой нейросети)</b></summary>
+
+`studio_mcp.py` (или `python -m studio.mcp_server`) открывает всю студию по протоколу [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) через stdio без дополнительных зависимостей: **34 инструмента**, **7 ресурсов** и **4 промпта** на весь цикл — генерация, правка и склейка, 3D-сцена и микшер, рендер, super-resolution, референс-мастеринг, гуманизация, локальная/облачная проверка на ИИ, сборка пакета для дистрибьютора и защищённая публикация в Telegram/YouTube.
+
+```bash
+python studio_mcp.py --project ~/Music/"AI Music Studio" --lang ru
+```
+
+Готовые конфиги для Claude Desktop, Claude Code, Cursor и VS Code / Kilo, описание всех инструментов и защитных ограничений — в [`docs/MCP.md`](docs/MCP.md).
+
+</details>
+
+<details>
 <summary><b>Тесты</b></summary>
 
 ```bash
@@ -387,7 +400,7 @@ pip install -r requirements-dev.txt
 QT_QPA_PLATFORM=offscreen pytest -q
 ```
 
-132 тестов на Python покрывают DSP и громкость, инструменты 1.2 (срез спектра, восстановление спектра, бит-в-бит склейку, выравнивание LRC, детектор fakeprint, шаги релиза, встроенное расширение полосы и подгонку по референсу, запросы Telegram/YouTube на mock-серверах, защиту публикации подтверждением, форматы пакета и теги с проверкой через mutagen), рендер во всех десяти помещениях (LUFS в пределах ±1,5, true peak ≤ −0,5 dBTP), панораму от позиции, mute/solo, сессии, протокол сервера движка, протоколы ACE-Step и GPTunneL на локальных mock-серверах и сценарий PyQt от генерации до записи. Задача macOS в CI собирает приложение и запускает `--selftest`, который проводит настоящий движок через генерацию → сессию → смену зала → правку канала → undo → превью → индикаторы → финальный рендер → сохранение → библиотеку → релиз (встроенное расширение полосы, мастер по референсу, обложка, проверка fakeprint, пакет дистрибьютора в WAV и FLAC с тегами) → защиту публикации → склейку → расчёт тайминга записи → русскую локализацию. CI запускает оба набора на каждый push.
+148 тестов на Python покрывают DSP и громкость, инструменты 1.2–1.4 и MCP-сервер (срез спектра, восстановление спектра, бит-в-бит склейку, выравнивание LRC, поведение детектора fakeprint и локального дефолта, атомарную обратимую гуманизацию, защиту загрузки обложек, устойчивость YouTube OAuth/upload, защиту секретов, полный MCP-протокол из 34 инструментов с отменой и редактированием секретов, шаги релиза, встроенное расширение полосы и подгонку по референсу, запросы Telegram/YouTube на mock-серверах, защиту публикации подтверждением, форматы пакета и теги с проверкой через mutagen), рендер во всех десяти помещениях (LUFS в пределах ±1,5, true peak ≤ −0,5 dBTP), панораму от позиции, mute/solo, сессии, протокол сервера движка, протоколы ACE-Step и GPTunneL на локальных mock-серверах и сценарий PyQt от генерации до записи. Задача macOS в CI собирает приложение и запускает `--selftest`, который проводит настоящий движок через генерацию → сессию → смену зала → правку канала → undo → превью → индикаторы → финальный рендер → сохранение → библиотеку → релиз (встроенное расширение полосы, мастер по референсу, обложка, проверка fakeprint, пакет дистрибьютора в WAV и FLAC с тегами) → защиту публикации → склейку → расчёт тайминга записи → русскую локализацию. CI запускает оба набора на каждый push.
 
 </details>
 
@@ -403,6 +416,7 @@ AI-Music-Studio/
 │   └── Sources/AIMusicStudio/ # экраны, состояние, клиент движка, плеер, DSP для кривых
 ├── studio/
 │   ├── engine_server.py       # движок для приложения macOS (JSON-строки)
+│   ├── mcp_server.py          # stdio MCP-сервер без внешних зависимостей (34 инструмента, ресурсы, промпты)
 │   ├── dsp.py  loudness.py  mics.py  scenes.py  session.py  render.py  stems.py  audio_io.py
 │   ├── library.py  i18n.py    # обзор папки проекта, тексты на английском и русском
 │   ├── generators/            # acestep (генерация + repaint/cover/extract), gptunnel, demo
@@ -411,7 +425,7 @@ AI-Music-Studio/
 │   ├── models/fakeprint/      # веса встроенного детектора ИИ (MIT)
 │   ├── publish/               # папки релизов, Telegram, YouTube, пакет дистрибьютора, очередь
 │   └── ui/                    # интерфейс PyQt5
-├── studio_app.py  studio_cli.py
+├── studio_app.py  studio_cli.py  studio_mcp.py
 ├── full_pipeline.py  gui_pipeline.py  humanize.py  download_playlist.py   # инструменты исходного проекта
 ├── tests/  scripts/  docs/
 └── requirements*.txt  requirements-mlx.md

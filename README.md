@@ -110,7 +110,7 @@ The same song matched to another one mastered to −11 LUFS: a linear-phase EQ t
 
 ## Quick start
 
-1. Get `AI-Music-Studio-1.3.0-macOS-arm64.zip` from the [latest release](https://github.com/MRX7999/AI-Music-Studio/releases/latest), unzip it and move **AI Music Studio.app** to Applications.
+1. Get `AI-Music-Studio-1.4.0-macOS-arm64.zip` from the [latest release](https://github.com/MRX7999/AI-Music-Studio/releases/latest), unzip it and move **AI Music Studio.app** to Applications.
 2. The app is signed ad hoc, not notarized, so the first launch needs one of these:
    - right-click the app → **Open** → **Open**, or
    - `xattr -dr com.apple.quarantine "/Applications/AI Music Studio.app"`
@@ -380,6 +380,19 @@ Settings in the app cover everything below; the variables are for the CLI, the P
 </details>
 
 <details>
+<summary><b>MCP server (full control from any LLM)</b></summary>
+
+`studio_mcp.py` (or `python -m studio.mcp_server`) exposes the entire studio over stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) with zero extra dependencies: **34 tools**, **7 resources**, and **4 guided prompts** spanning generation, editing/splicing, 3D stage mixing, rendering, super-resolution, reference mastering, humanize, local/cloud AI detection, release packaging, and guarded Telegram/YouTube publishing.
+
+```bash
+python studio_mcp.py --project ~/Music/"AI Music Studio" --lang en
+```
+
+Ready-to-paste configs for Claude Desktop, Claude Code, Cursor, and VS Code / Kilo, plus the full tool reference and safety guardrails, are in [`docs/MCP.md`](docs/MCP.md).
+
+</details>
+
+<details>
 <summary><b>Tests</b></summary>
 
 ```bash
@@ -387,7 +400,7 @@ pip install -r requirements-dev.txt
 QT_QPA_PLATFORM=offscreen pytest -q
 ```
 
-132 Python tests cover DSP and loudness, the v1.2 tools (spectrum cutoff, bandwidth restore, splice bit-exactness, LRC alignment, fakeprint detector, release steps, built-in bandwidth extension and reference matcher, Telegram/YouTube request building against mocks, the publish confirmation guard, package formats and tags read back with mutagen), rendering in all ten rooms (LUFS within ±1.5, true peak ≤ −0.5 dBTP), pan from position, mute/solo, sessions, the engine server protocol, the ACE-Step and GPTunneL protocols against local mock servers, and the PyQt workflow from generation to recording. The macOS job builds the app bundle and runs `--selftest`, which drives the real engine through generate → session → scene → channel edit → undo → preview → meters → final render → save → library → release (built-in bandwidth extension, reference master, cover, fakeprint check, distributor package in WAV and FLAC with tags) → publish guard → splice → recorder timing math → Russian localization. CI runs both on every push.
+148 Python tests cover DSP and loudness, the v1.2/v1.3/v1.4 tools and MCP stdio server (spectrum cutoff, bandwidth restore, splice bit-exactness, LRC alignment, fakeprint/local-default detector behavior, atomic reversible humanize, cover download hardening, YouTube OAuth/upload resilience, credential guards, full 34-tool MCP protocol/cancellation/redaction workflow, release steps, built-in bandwidth extension and reference matcher, Telegram/YouTube request building against mocks, the publish confirmation guard, package formats and tags read back with mutagen), rendering in all ten rooms (LUFS within ±1.5, true peak ≤ −0.5 dBTP), pan from position, mute/solo, sessions, the engine server protocol, the ACE-Step and GPTunneL protocols against local mock servers, and the PyQt workflow from generation to recording. The macOS job builds the app bundle and runs `--selftest`, which drives the real engine through generate → session → scene → channel edit → undo → preview → meters → final render → save → library → release (built-in bandwidth extension, reference master, cover, fakeprint check, distributor package in WAV and FLAC with tags) → publish guard → splice → recorder timing math → Russian localization. CI runs both on every push.
 
 </details>
 
@@ -403,6 +416,7 @@ AI-Music-Studio/
 │   └── Sources/AIMusicStudio/ # views, store, engine client, player, DSP previews
 ├── studio/
 │   ├── engine_server.py       # JSON-lines engine for the macOS app
+│   ├── mcp_server.py          # zero-dependency stdio MCP server (34 tools, resources, prompts)
 │   ├── dsp.py  loudness.py  mics.py  scenes.py  session.py  render.py  stems.py  audio_io.py
 │   ├── library.py  i18n.py    # project folder scan, English/Russian texts
 │   ├── generators/            # acestep (generate + repaint/cover/extract), gptunnel, demo
@@ -411,7 +425,7 @@ AI-Music-Studio/
 │   ├── models/fakeprint/      # built-in AI detector weights (MIT)
 │   ├── publish/               # release folders, Telegram, YouTube, distributor package, queue
 │   └── ui/                    # PyQt5 interface
-├── studio_app.py  studio_cli.py
+├── studio_app.py  studio_cli.py  studio_mcp.py
 ├── full_pipeline.py  gui_pipeline.py  humanize.py  download_playlist.py   # tools from the original project
 ├── tests/  scripts/  docs/
 └── requirements*.txt  requirements-mlx.md

@@ -99,7 +99,8 @@ def project(client, tmp_path_factory):
 def test_ready_and_ping(client):
     assert client.ready["event"] == "ready"
     r = client.call("ping")
-    assert r["ok"] and r["version"] == "1.3.0" and r["lang"] == "en"
+    from studio import __version__
+    assert r["ok"] and r["version"] == __version__ and r["lang"] == "en"
 
 
 def test_info_lists_catalogs_in_english(client):

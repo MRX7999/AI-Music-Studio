@@ -28,15 +28,16 @@ jobs:
       - name: Install
         run: pip install -r requirements-dev.txt
       - name: Lint
-        run: python -m pyflakes studio studio_cli.py studio_app.py tests scripts
+        run: python -m pyflakes studio studio_cli.py studio_app.py studio_mcp.py tests scripts
       - name: Tests
         run: python -m pytest -q
-      - name: Smoke (GUI + CLI)
+      - name: Smoke (GUI + CLI + MCP)
         run: |
           AMS_SMOKE=1 python studio_app.py
           python studio_cli.py generate --engine demo --title CI --duration 12 --out /tmp/ams
           python studio_cli.py session /tmp/ams/CI/CI.wav --scene club -o /tmp/ams/session
           python studio_cli.py render /tmp/ams/session/session.studio.json --format flac
+          python -c 'import json, subprocess, sys; p = subprocess.Popen([sys.executable, "studio_mcp.py", "--project", "/tmp/ams"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); p.stdin.write(json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}})+"\n"); p.stdin.flush(); r = json.loads(p.stdout.readline()); assert r["result"]["serverInfo"]["name"] == "ai-music-studio", r; p.stdin.close(); p.wait(timeout=10)'
 
   macos-app:
     runs-on: macos-15

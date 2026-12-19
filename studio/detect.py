@@ -277,14 +277,20 @@ def check(path: str | Path, detectors: list[str] | None = None, keys: dict | Non
               "ACRCLOUD_REGION"):
         keys.setdefault(k, os.environ.get(k, ""))
     avail = available(keys)
-    detectors = detectors or [d for d, ok in avail.items() if ok]
+    if detectors is None:
+        # Omitted detectors: default ONLY to available local detectors so cloud services
+        # never receive audio uploads without explicit opt-in.
+        selected = [d for d, ok in avail.items() if ok and DETECTORS.get(d, {}).get("kind") == "local"]
+    else:
+        # Explicit list (including [] when all detectors are unchecked): honor literally.
+        selected = list(detectors)
     results = {}
     audio = sr = None
-    for i, d in enumerate(detectors):
+    for i, d in enumerate(selected):
         if cancel and cancel():
             raise RuntimeError("Cancelled")
         if progress:
-            progress(0.05 + 0.9 * i / max(len(detectors), 1), f"AI check: {DETECTORS.get(d, {}).get('label', d)}")
+            progress(0.05 + 0.9 * i / max(len(selected), 1), f"AI check: {DETECTORS.get(d, {}).get('label', d)}")
         t0 = time.time()
         try:
             if not avail.get(d):
@@ -313,7 +319,9 @@ def check(path: str | Path, detectors: list[str] | None = None, keys: dict | Non
     ok = {d: r for d, r in results.items() if r.get("ok")}
     flagged = [d for d, r in ok.items() if r.get("flagged")]
     mx = max((r["score"] for r in ok.values()), default=None)
-    if not ok:
+    if not selected:
+        verdict = "skipped"
+    elif not ok:
         verdict = "unknown"
     elif len(flagged) == len(ok):
         verdict = "ai"
@@ -321,16 +329,23 @@ def check(path: str | Path, detectors: list[str] | None = None, keys: dict | Non
         verdict = "mixed"
     else:
         verdict = "not_detected"
+    if verdict == "skipped":
+        note = ("No detectors were selected; no audio was analyzed or uploaded. Platforms still expect "
+                "disclosure of AI-generated or AI-altered music; the publish step sets the flags from "
+                "the project, not from this score.")
+    elif verdict == "ai":
+        note = ("Detectors flag the track as AI-generated. Platforms with similar detectors will very "
+                "likely label it; disclosure flags are set.")
+    else:
+        note = ("Detectors disagree or did not flag the track. Platforms still expect disclosure of "
+                "AI-generated or AI-altered music; the publish step sets the flags from the project, "
+                "not from this score.")
     report = {
         "file": str(path), "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "threshold": threshold,
         "results": results, "verdict": verdict, "max_score": mx, "flagged_by": flagged,
         # an honest default: AI-generated material is disclosed regardless of detector output
         "recommend_disclosure": True,
-        "note": ("Detectors disagree or did not flag the track. Platforms still expect disclosure of "
-                 "AI-generated or AI-altered music; the publish step sets the flags from the project, "
-                 "not from this score.") if verdict != "ai" else
-                ("Detectors flag the track as AI-generated. Platforms with similar detectors will very "
-                 "likely label it; disclosure flags are set."),
+        "note": note,
     }
     if progress:
         progress(1.0, f"AI check: {verdict}")

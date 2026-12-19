@@ -1,5 +1,33 @@
 # Changelog · Изменения
 
+## 1.4.0 — 2026-12-19
+
+Full MCP server for autonomous AI control of the entire studio workflow, plus six reliability, security, and DSP fixes.
+
+### Added
+- **Zero-dependency MCP stdio server** (`studio/mcp_server.py`, `studio_mcp.py`, `python -m studio.mcp_server`) implementing JSON-RPC 2.0 MCP (`2024-11-05`–`2025-11-25` + `server/discover`), stdout FD isolation so DSP/ML logs never corrupt the wire protocol, real-time `notifications/progress`, `notifications/cancelled`, and opt-in macOS Keychain loading (`--keychain` / `AMS_LOAD_KEYCHAIN=1`).
+- **34 MCP tools** covering every workflow stage: discovery/config/doctor/library, generation (`demo`, `acestep`, `gptunnel`), editing/splice/voice convert/stem split, audio/spectrum analysis, 3D stage/room/channel/master session editing, preview and final multi-format rendering, super-resolution, reference mastering, humanize (including restore), AI detection, cover/lyrics assets, full release folder lifecycle, YouTube OAuth loopback (with redacted refresh token), and guarded publishing/queue (`confirmed=True`, `confirm_public=True`).
+- **5 static MCP resources** (`studio://catalog`, `studio://doctor`, `studio://library`, `studio://releases`, `studio://queue`), **2 resource templates** (`studio://session/{path}`, `studio://release/{id}`), and **4 guided prompts** (`produce_track_end_to_end`, `spatial_mix_and_master`, `prepare_distributor_release`, `audit_and_fix_track`). See [`docs/MCP.md`](docs/MCP.md).
+
+### Fixed
+- **AI detection privacy**: `detect.check(..., detectors=None)` now defaults strictly to local detectors only (never implicitly uploading tracks to cloud APIs); explicit `detectors=[]` skips detection cleanly (`verdict="skipped"`) instead of falling back to defaults. `pipeline.run_step`, `engine_server.m_detect_check`, and `ReleaseStore.runAll()` preserve empty lists.
+- **Humanize reversibility & atomicity**: re-running humanize always reads the pre-humanize source (never double-processing `master_humanized.wav` or overwriting `meta["humanize"]["input"]`), writes atomically via a temporary file rename, preserves `ready["refmaster"]` in `release.summary()`, and adds `ready["humanize"]`. `tests/test_v13.py` now snapshots bytes immediately after each run to genuinely assert determinism and restore behavior.
+- **Dependencies & cover download hardening**: unified `librosa==0.11.0`, upgraded `requests==2.34.2`, `pillow==13.0.0` (Python 3.11+) / `pillow==12.2.0` (Python 3.10), `openai-whisper==20250625`, removed conflicting `audiosr==0.0.7` pin from `requirements-ml.txt` (install via isolated `uv tool install audiosr==0.0.7`), and hardened `download_playlist.get_cover()` with http(s)-only validation, 10 MiB streaming cap, 25 MP pixel limit, and format allowlist (`JPEG`, `PNG`, `WEBP`).
+- **YouTube OAuth loopback & upload resilience**: `LoopbackAuth` now ignores `/favicon.ico` and empty probes, preserves the first valid callback, HTML-escapes error parameters with a strict CSP header, and always closes its listening socket in `finally:` on timeout/cancel/completion. `youtube.upload()` wraps the `Content-Range: bytes */size` status probe in `try/except requests.RequestException` so transient drops retry cleanly instead of aborting.
+- **Keychain & ACE-Step credential security**: `studio/ui/keystore.py` rejects control characters and whitespace injection before invoking `security -i` and quotes arguments; `AceStepGenerator` strips `Authorization` headers when downloading audio from a cross-origin URL.
+- **Humanize DSP peak handling & determinism**: removed module-level `warnings.filterwarnings('ignore')`, replaced the stale-peak double-attenuation and hard `np.clip` path with the 4× oversampled true-peak limiter (`studio.loudness.limiter`), and replaced global `np.random.uniform` TPDF dither with a per-seed `np.random.default_rng(seed + 13)`.
+
+### Добавлено
+- **MCP-сервер без внешних зависимостей** (`studio/mcp_server.py`, `studio_mcp.py`, `python -m studio.mcp_server`) поверх stdio JSON-RPC 2.0 с изоляцией `stdout`, стримингом прогресса (`notifications/progress`), отменой долгих задач (`notifications/cancelled`), 34 инструментами на весь цикл от генерации до релиза и публикации, 7 ресурсами и 4 промптами. Подробности и готовые конфиги клиентов — в [`docs/MCP.md`](docs/MCP.md).
+
+### Исправлено
+- **Детектор ИИ**: при `detectors=None` запускаются только локальные детекторы (облачные — строго по явному выбору), а пустой список `detectors=[]` честно пропускает шаг (`verdict="skipped"`) в движке, пайплайне и macOS-приложении.
+- **Гуманизация в релизе**: повторный запуск всегда берёт исходный мастер до гуманизации, запись идёт атомарно через временный файл, `restore=True` стабильно откатывает изменения после любого числа прогонов, а `summary()` больше не затирает статус `refmaster`.
+- **Зависимости и обложки**: обновлены `requests==2.34.2`, `pillow` (`13.0.0` на Python 3.11+ / `12.2.0` на 3.10), `openai-whisper==20250625`, унифицирована `librosa==0.11.0`, убран конфликт `audiosr` из `requirements-ml.txt`, защищён `get_cover()` в `download_playlist.py` (лимит 10 МиБ, 25 МП, проверка формата).
+- **YouTube OAuth и загрузка**: loopback-сервер игнорирует `/favicon.ico`, экранирует `error` от XSS, всегда закрывает сокет при отмене/таймауте; status probe при загрузке переживает временный обрыв сети.
+- **Секреты**: `keystore.py` блокирует инъекцию управляющих символов в `security -i`; ACE-Step не отправляет `Authorization` при скачивании аудио с чужого origin.
+- **DSP гуманизации**: убрано глобальное подавление предупреждений, исправлен баг с двойным ослаблением уровня и жёстким клиппингом (заменён на 4× true-peak лимитер), дизеринг переведён на локальный генератор `default_rng(seed + 13)` для полной воспроизводимости.
+
 ## 1.3.0 — 2026-11-04
 
 Your humanize module (humanize.py, in the repo since 1.0.0) is now a step in the release pipeline.

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import http.server
 import json
 import secrets
@@ -43,15 +44,30 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     result: dict = {}
 
     def do_GET(self):  # noqa: N802
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        type(self).result = {k: v[0] for k, v in q.items()}
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path not in ("", "/"):
+            # Ignore stray browser probes like /favicon.ico so they never overwrite OAuth state.
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        q = urllib.parse.parse_qs(parsed.query)
+        if "code" not in q and "error" not in q:
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if not type(self).result:
+            type(self).result = {k: v[0] for k, v in q.items()}
         ok = "code" in q
+        err_safe = html.escape(q.get("error", ["unknown"])[0], quote=True)
         body = ("<html><body style='font-family:-apple-system;padding:40px'><h2>"
                 + ("AI Music Studio is connected to YouTube. You can close this tab." if ok else
-                   "Authorization failed: " + (q.get("error", ["unknown"])[0]))
-                + "</h2></body></html>").encode()
+                   "Authorization failed: " + err_safe)
+                + "</h2></body></html>").encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -72,6 +88,7 @@ class LoopbackAuth:
         self.handler = handler
         self.redirect = f"http://127.0.0.1:{self.server.server_port}"
         self.thread = None
+        self._stop = threading.Event()
 
     def start(self) -> str:
         challenge = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).rstrip(b"=").decode()
@@ -83,21 +100,37 @@ class LoopbackAuth:
         return AUTH_URL + "?" + urllib.parse.urlencode(q)
 
     def _serve(self):
-        self.server.timeout = 1
+        self.server.timeout = 0.25
         deadline = time.time() + 600
-        while not self.handler.result and time.time() < deadline:
-            self.server.handle_request()
+        while not self._stop.is_set() and not self.handler.result and time.time() < deadline:
+            try:
+                self.server.handle_request()
+            except (OSError, ValueError):
+                break
+
+    def close(self):
+        self._stop.set()
+        if self.thread and self.thread.is_alive() and threading.current_thread() is not self.thread:
+            self.thread.join(timeout=1.0)
+        try:
+            self.server.server_close()
+        except OSError:
+            pass
+        if self.thread and self.thread.is_alive() and threading.current_thread() is not self.thread:
+            self.thread.join(timeout=0.5)
 
     def wait(self, timeout: float = 600, cancel=None, session=None) -> dict:
         t0 = time.time()
-        while not self.handler.result:
-            if cancel and cancel():
-                raise YouTubeError("Cancelled")
-            if time.time() - t0 > timeout:
-                raise YouTubeError("Authorization timeout")
-            time.sleep(0.3)
-        self.server.server_close()
-        res = self.handler.result
+        try:
+            while not self.handler.result:
+                if cancel and cancel():
+                    raise YouTubeError("Cancelled")
+                if time.time() - t0 > timeout:
+                    raise YouTubeError("Authorization timeout")
+                time.sleep(0.2)
+            res = self.handler.result
+        finally:
+            self.close()
         if res.get("state") != self.state:
             raise YouTubeError("OAuth state mismatch", permanent=True)
         if "code" not in res:
@@ -207,8 +240,11 @@ def upload(video: str | Path, body: dict, client_id: str, client_secret: str, re
             if fails > 6:
                 raise YouTubeError("Upload failed after retries")
             time.sleep(min(60, 2 ** fails))
-            q = s.put(loc, headers={"Authorization": f"Bearer {token}", "Content-Range": f"bytes */{size}"},
-                      timeout=60)
+            try:
+                q = s.put(loc, headers={"Authorization": f"Bearer {token}", "Content-Range": f"bytes */{size}"},
+                          timeout=60)
+            except requests.RequestException:
+                continue
             if q.status_code == 308:
                 rng = q.headers.get("Range")
                 sent = int(rng.split("-")[1]) + 1 if rng else 0
@@ -216,6 +252,8 @@ def upload(video: str | Path, body: dict, client_id: str, client_secret: str, re
                 vid = q.json()["id"]
                 return {"service": "youtube", "video_id": vid, "url": f"https://youtu.be/{vid}",
                         "privacy": body["status"]["privacyStatus"], "publish_at": body["status"].get("publishAt", "")}
+            elif q.status_code not in (500, 502, 503, 504):
+                _raise(q)
     raise YouTubeError("Upload ended without a video id")
 
 

@@ -9,7 +9,7 @@ import json
 import os
 import time
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -22,6 +22,19 @@ TRACK_NAMES = ["woodwinds", "brass", "fx", "synth", "strings", "percussion", "ke
                "backing_vocals", "vocals"]
 
 LANGS = ["ru", "en", "zh", "ja", "ko", "es", "fr", "de", "it", "pt", "uk", "pl", "tr", "unknown"]
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    p = urlparse(url)
+    scheme = (p.scheme or "").lower()
+    host = (p.hostname or "").lower()
+    port = p.port or (443 if scheme == "https" else 80 if scheme == "http" else 0)
+    return (scheme, host, port)
+
+
+def _same_origin(url_a: str, url_b: str) -> bool:
+    oa, ob = _origin(url_a), _origin(url_b)
+    return bool(oa[0] and oa[1] and oa == ob)
 
 
 def _seed_of(seed_value, index: int):
@@ -198,13 +211,16 @@ class AceStepGenerator(Generator):
         for i, r in enumerate(results or []):
             if r.get("status") == 2 or not r.get("file"):
                 continue
-            url = r["file"] if r["file"].startswith("http") else urljoin(self.base_url + "/", r["file"].lstrip("/"))
+            raw_file = str(r["file"])
+            url = (raw_file if raw_file.startswith(("http://", "https://"))
+                   else urljoin(self.base_url + "/", raw_file.lstrip("/")))
             ext = "." + payload.get("audio_format", "flac").replace("wav32", "wav")
             name = title if len(results) == 1 else f"{title} — вариант {i + 1}"
             dst = unique_path(out_dir / f"{name}{ext}")
             if progress:
                 progress(0.92 + 0.07 * i / max(len(results), 1), f"Загрузка: {dst.name}")
-            download(url, dst, headers=self._headers(), cancel=cancel)
+            dl_headers = self._headers() if _same_origin(url, self.base_url) else None
+            download(url, dst, headers=dl_headers, cancel=cancel)
             metas = r.get("metas") if isinstance(r.get("metas"), dict) else {}
             # cover/repaint run without the LM: bpm, duration and key come back as "N/A"
             bpm = meta_number(metas.get("bpm")) or meta_number(r.get("bpm"))
